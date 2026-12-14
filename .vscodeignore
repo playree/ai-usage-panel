@@ -1,5 +1,8 @@
 **
 !dist/extension.js
+!dist/panel.js
+!dist/panel.css
+!media/activitybar.svg
 !package.nls.json
 !package.nls.ja.json
 !l10n/**

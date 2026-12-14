@@ -4,5 +4,11 @@
   "command.refresh.title": "利用状況を更新",
   "config.refreshIntervalSeconds.description": "利用枠を読み取る間隔（秒、60 以上）。失敗したときは、次の読み取りまでの間隔を最大 30 分まで延ばします。",
   "config.claude.executablePath.description": "`claude -p /usage` として実行する Claude Code CLI（`claude`）の絶対パス。空のときは PATH から `claude` を探します（Claude Code 拡張に同梱の `claude` は使いません）。ユーザー設定の値だけを使い、ワークスペースの設定の値は無視します。Windows では `claude.exe` のパスを指定してください（`claude.cmd` などのスクリプトの shim にはまだ対応していません）。",
-  "config.codex.executablePath.description": "`codex app-server` として起動する Codex CLI（`codex`）の絶対パス。空のときは PATH から `codex` を探します。ユーザー設定の値だけを使い、ワークスペースの設定の値は無視します。Windows では `codex.exe` のパスを指定してください（npm の shim の `codex.cmd` にはまだ対応していません）。"
+  "config.codex.executablePath.description": "`codex app-server` として起動する Codex CLI（`codex`）の絶対パス。空のときは PATH から `codex` を探します。ユーザー設定の値だけを使い、ワークスペースの設定の値は無視します。Windows では `codex.exe` のパスを指定してください（npm の shim の `codex.cmd` にはまだ対応していません）。",
+  "viewsContainer.title": "AI Usage Panel",
+  "view.panel.name": "利用状況",
+  "command.refreshing.title": "利用状況を更新中…",
+  "command.openPanel.title": "パネルを開く",
+  "command.openSettings.title": "設定を開く",
+  "config.statusBar.enabled.description": "Claude と Codex の 5 時間枠・週間枠の残量を `Claude: 78% / 42%  Codex: 64% / 85%` のようにステータスバーに表示します。クリックするとパネルを開きます。"
 }

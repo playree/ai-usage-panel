@@ -6,6 +6,9 @@ import type { UsageWindow } from './model';
  */
 export type Translate = (message: string, ...args: Array<string | number | boolean>) => string;
 
+/** The values of a window that its status depends on. */
+export type WindowValues = Pick<UsageWindow, 'usedPercent' | 'resetsAtMs'>;
+
 const MINUTE_MS = 60_000;
 const HOUR_MINUTES = 60;
 const DAY_MINUTES = 24 * HOUR_MINUTES;
@@ -19,6 +22,19 @@ export function remainingPercent(usedPercent: number | null): number | null {
   return Math.min(100, Math.max(0, Math.round(100 - usedPercent)));
 }
 
+/** The remaining percentage from which a window is shown as `high`, and below which as `low`. */
+const HIGH_REMAINING_PERCENT = 50;
+const LOW_REMAINING_PERCENT = 20;
+
+/** How much of a window is left, for the colour of its bar: 50% or more, 20% or more, or less than 20%. */
+export type RemainingLevel = 'high' | 'medium' | 'low';
+
+export function remainingLevel(remaining: number): RemainingLevel {
+  if (remaining >= HIGH_REMAINING_PERCENT) return 'high';
+  if (remaining >= LOW_REMAINING_PERCENT) return 'medium';
+  return 'low';
+}
+
 /**
  * - `ok`: the used percentage is known and the window has not been reset yet.
  * - `awaitingRefresh`: the reset time has passed. The window is not assumed to be back at 100% until it is read again.
@@ -26,7 +42,7 @@ export function remainingPercent(usedPercent: number | null): number | null {
  */
 export type WindowStatus = 'ok' | 'awaitingRefresh' | 'unknown';
 
-export function windowStatus(window: UsageWindow, nowMs: number): WindowStatus {
+export function windowStatus(window: WindowValues, nowMs: number): WindowStatus {
   if (window.resetsAtMs !== null && window.resetsAtMs <= nowMs) return 'awaitingRefresh';
   if (window.usedPercent === null) return 'unknown';
   return 'ok';
@@ -40,7 +56,7 @@ export type WindowView = {
   resetInMs: number | null;
 };
 
-export function describeWindow(window: UsageWindow, nowMs: number): WindowView {
+export function describeWindow(window: WindowValues, nowMs: number): WindowView {
   const status = windowStatus(window, nowMs);
   return {
     status,

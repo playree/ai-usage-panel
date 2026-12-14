@@ -6,6 +6,11 @@ Claude Code と Codex の利用枠（5 時間枠・週間枠）の残量とリ�
 
 > **状態:** 開発中です。まだ公開していません。
 
+## 表示する内容
+
+- **ステータスバー:** サービスごとの 5 時間枠と週間枠の残量を `Claude: 78% / 42%  Codex: 64% / 85%` のように表示します。不明な値と、リセット時刻を過ぎてまだ取得し直していない値は `—`、取得から 15 分を過ぎた値は先頭に `~` を付けます。ツールチップには、各枠のリセット日時と残り時間、取得した時刻、エラーを表示します。クリックするとパネルを開きます。
+- **パネル**（Activity Bar の AI Usage Panel）: Claude と Codex のカードに、5 時間枠と週間枠の残量とバー、リセットまでの時間（リセット日時はツールチップ）、最終取得の時刻を表示します。バーは残量が 50% 以上で緑、20% 以上で黄、20% 未満で赤になります。モデルごとの週間枠などのその他の枠は、別の行に表示し、主な枠と合算しません。パネルの表示中は、利用状況を取得し直さずに、手元で 1 秒ごとに時間を更新します。CLI を利用できない状態（未導入など）・未ログイン・利用枠のないログイン・エラー・Claude の自動更新の停止は、色だけでなく文字で区別して表示します。タイトルバーに更新と設定のボタンがあります。
+
 ## 利用枠の取得方法
 
 - **Claude Code:** Claude Code CLI の `/usage` の構造化された出力から、ログイン済みの認証のまま取得します。拡張がバックグラウンドで `claude -p /usage --output-format stream-json --verbose --no-session-persistence --safe-mode` を実行します。`/usage` は CLI の中で処理され、プロンプトは送りません。拡張は shell を介さず、ワークスペースの外のフォルダーから実行し、セッションを残しません。Claude Code をターミナルで使っていても Claude Code 拡張のパネルで使っていても取得できますが、`claude` コマンド（バージョン 2.1.346 以降）が PATH か `aiUsagePanel.claude.executablePath` に必要です。利用枠があるのは Claude のサブスクリプションだけで、未ログインや API キー・クラウドプロバイダーを使っているときはその旨を表示します。
@@ -22,10 +27,12 @@ AI へのプロンプトの送信、非公開 API・Cookie・外部サーバー�
 | `aiUsagePanel.refreshIntervalSeconds` | `300` | 利用枠を読み取る間隔（秒、60 以上）。失敗したときは、次の読み取りまでの間隔を最大 30 分まで延ばします。 |
 | `aiUsagePanel.claude.executablePath` | （空） | Claude Code CLI の絶対パス。空のときは PATH から `claude` を探します（Claude Code 拡張に同梱の `claude` は使いません）。ユーザー設定の値だけを使い、ワークスペースの設定の値は無視します。 |
 | `aiUsagePanel.codex.executablePath` | （空） | Codex CLI の絶対パス。空のときは PATH から `codex` を探します。ユーザー設定の値だけを使い、ワークスペースの設定の値は無視します。 |
+| `aiUsagePanel.statusBar.enabled` | `true` | ステータスバーに残量を表示します。 |
 
 ## コマンド
 
-- **AI Usage Panel: 利用状況を更新**（`aiUsagePanel.refresh`）: 利用枠を今すぐ読み取ります。Claude のコマンドが CLI の中で処理されたと確認できたら、自動更新も再開します。
+- **AI Usage Panel: 利用状況を更新**（`aiUsagePanel.refresh`）: 利用枠を今すぐ読み取ります。Claude のコマンドが CLI の中で処理されたと確認できたら、自動更新も再開します。更新中にもう一度実行しても、重ねて取得せず、実行中の更新の終わりを待ちます。
+- **AI Usage Panel: パネルを開く**（`aiUsagePanel.openPanel`）: パネルを開きます。
 
 ## ライセンス
 

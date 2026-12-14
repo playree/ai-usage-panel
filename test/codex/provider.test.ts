@@ -1,7 +1,8 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { ChildProcess, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ProviderState, UsageSnapshot } from '../../src/model';
 import type { ExecutableResult } from '../../src/providers/executable';
@@ -178,11 +179,12 @@ describe('CodexProvider', () => {
   });
 
   it.each([
-    ['notFound', { kind: 'notFound', source: 'path', ignoredSetting: false }],
-    ['unsupportedShim', { kind: 'unsupportedShim', source: 'path', ignoredSetting: false }],
-  ] as const)('is not configured when the executable is %s', async (_name, executable) => {
+    ['notFound', { kind: 'notFound', source: 'path', ignoredSetting: false }, 'cliNotFound'],
+    ['notFound', { kind: 'notFound', source: 'setting', ignoredSetting: false }, 'cliSettingNotRunnable'],
+    ['unsupportedShim', { kind: 'unsupportedShim', source: 'path', ignoredSetting: false }, 'cliScriptShim'],
+  ] as const)('is not configured when the executable is %s, and tells why', async (_name, executable, issue) => {
     const h = createHarness({ executable });
-    expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured', snapshot: null });
+    expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured', snapshot: null, issue });
     expect(h.spawns).toEqual([]);
   });
 
@@ -216,16 +218,35 @@ describe('CodexProvider', () => {
     const h = createHarness({
       spawn: (_command, args, options) => spawn(join(workDirectory, 'missing-codex'), args, options),
     });
-    expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured' });
+    expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured', issue: 'cliStart' });
     expect(h.logs.join('\n')).toContain('ENOENT');
     expect(h.logs.join('\n')).not.toContain(workDirectory);
   });
 
+  it('reports an OS resource error as a start failure', async () => {
+    const h = createHarness({
+      spawn: () => {
+        const stdin = new PassThrough();
+        const stdout = new PassThrough();
+        const stderr = new PassThrough();
+        const stdio: ChildProcessWithoutNullStreams['stdio'] = [stdin, stdout, stderr, null, null];
+        const child = Object.assign(new ChildProcess(), { stdin, stdout, stderr, stdio });
+        queueMicrotask(() => child.emit('error', Object.assign(new Error('spawn failed'), { code: 'EAGAIN' })));
+        return child;
+      },
+    });
+    expect(await h.provider.refresh()).toMatchObject({
+      status: 'error',
+      issue: 'cliStart',
+      error: expect.stringContaining('EAGAIN'),
+    });
+  });
+
   it.each([
-    ['hang', /initialize: timeout/],
-    ['crash', /initialize: closed/],
-    ['garbage', /initialize: protocol .*invalid JSON/],
-  ])('fails on %s, keeps the last snapshot and recovers with a new process', async (mode, error) => {
+    ['hang', /initialize: timeout/, 'codex-timeout'],
+    ['crash', /initialize: closed/, 'codex-closed'],
+    ['garbage', /initialize: protocol .*invalid JSON/, 'codex-protocol'],
+  ])('fails on %s, keeps the last snapshot and recovers with a new process', async (mode, error, issue) => {
     const h = createHarness();
     const first = await h.provider.refresh();
     h.setMode(mode);
@@ -234,6 +255,7 @@ describe('CodexProvider', () => {
     const failed = await h.provider.refresh();
     expect(failed.status).toBe('error');
     expect(failed.error).toMatch(error);
+    expect(failed.issue).toBe(issue);
     expect(failed.snapshot).toEqual(first.snapshot);
     await waitFor(() => h.children.every((child) => !isAlive(child.pid)));
 
@@ -294,7 +316,7 @@ describe('CodexProvider', () => {
 
   it('does not start app-server when neither working directory is outside the workspace', async () => {
     const h = createHarness({ workspaceFolders: [workDirectory, tmpdir()] });
-    expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured' });
+    expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured', issue: 'noWorkDirectory' });
     expect(h.spawns).toEqual([]);
   });
 

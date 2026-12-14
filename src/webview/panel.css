@@ -1,0 +1,197 @@
+/*
+ * The panel follows the colour theme through the VS Code theme variables. Every state is also told in words, so the
+ * colours (of the bars by how much is left, the warning colour) are never the only sign.
+ */
+
+body {
+  padding: 0 12px 12px;
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+  line-height: 1.4;
+}
+
+.card {
+  margin-top: 10px;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, rgba(128, 128, 128, 0.35)));
+  border-radius: 4px;
+}
+
+body.vscode-high-contrast .card,
+body.vscode-high-contrast-light .card {
+  border-color: var(--vscode-contrastBorder);
+}
+
+.card-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 1.1em;
+  font-weight: 600;
+}
+
+.card-refreshing {
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.9em;
+}
+
+.window {
+  margin-top: 10px;
+}
+
+.window-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.window-label {
+  overflow-wrap: anywhere;
+}
+
+.window-value {
+  flex: none;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.window.unknown .window-value {
+  color: var(--vscode-descriptionForeground);
+}
+
+.bar {
+  height: 6px;
+  margin-top: 4px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--vscode-foreground) 15%, transparent);
+}
+
+/* 50% or more left, 20% or more, less than 20% (remainingLevel in src/time.ts). */
+.bar.level-high {
+  --level: var(--vscode-charts-green, #388a34);
+}
+
+.bar.level-medium {
+  --level: var(--vscode-charts-yellow, #bf8803);
+}
+
+.bar.level-low {
+  --level: var(--vscode-charts-red, #e51400);
+}
+
+.bar-fill {
+  height: 100%;
+  background: var(--level, transparent);
+}
+
+body.vscode-high-contrast .bar,
+body.vscode-high-contrast-light .bar {
+  height: 8px;
+  background: transparent;
+  border: 1px solid var(--vscode-contrastBorder);
+}
+
+.window-reset,
+.card-footer {
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+}
+
+.window-reset {
+  margin-top: 2px;
+}
+
+.window.awaiting .window-reset {
+  font-style: italic;
+}
+
+.card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 10px;
+}
+
+.card-stale {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.card-stale[hidden] {
+  display: none;
+}
+
+.icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: var(--vscode-editorWarning-foreground, currentColor);
+}
+
+.notice {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-left: 3px solid var(--vscode-editorWarning-foreground, currentColor);
+  background: var(--vscode-textBlockQuote-background, transparent);
+}
+
+.notice-error {
+  border-left-color: var(--vscode-editorError-foreground, currentColor);
+}
+
+.notice-error .icon {
+  fill: var(--vscode-editorError-foreground, currentColor);
+}
+
+body.vscode-high-contrast .notice,
+body.vscode-high-contrast-light .notice {
+  border: 1px solid var(--vscode-contrastBorder);
+}
+
+.notice-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.notice-message {
+  margin-top: 2px;
+}
+
+.notice-detail {
+  margin-top: 2px;
+  color: var(--vscode-descriptionForeground);
+  font-family: var(--vscode-editor-font-family);
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+.link-button {
+  margin-top: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--vscode-textLink-foreground);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  color: var(--vscode-textLink-activeForeground);
+}
+
+.link-button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}

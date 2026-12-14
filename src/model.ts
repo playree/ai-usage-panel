@@ -42,18 +42,40 @@ export type UsageSnapshot = {
 
 /**
  * - `ok`: read now. `cached`: read from the cache, not yet refreshed.
- * - `notConfigured`: the CLI was not found. `unauthenticated`: not signed in, or the sign-in has expired.
+ * - `notConfigured`: the CLI cannot be used (not found, not runnable, a script shim, or no safe working directory). `unauthenticated`: not signed in, or the sign-in has expired.
  * - `unsupported`: signed in in a way that has no subscription limits (for example, a Codex API key), or a CLI
  *   version that is not known to read the limits safely (Claude Code older than the verified version).
  * - `error`: the last refresh failed; the snapshot, if any, is the last one read.
  */
 export type ProviderStatus = 'ok' | 'cached' | 'unknown' | 'notConfigured' | 'unauthenticated' | 'unsupported' | 'error';
 
+/** A known failure that the views can explain in the user's display language. */
+export type ProviderIssue =
+  | 'claudeUnsupportedVersion'
+  | 'claudeVersionRead'
+  | 'claudeVerification'
+  | 'claudeCommandError'
+  | 'claudeAuthStatus'
+  | 'claudeMissingReport'
+  | 'claudeInvalidReport'
+  | 'claudeBusy'
+  | 'cliStart'
+  | 'cliNotFound'
+  | 'cliSettingNotRunnable'
+  | 'cliScriptShim'
+  | 'noWorkDirectory'
+  | 'codex-timeout'
+  | 'codex-closed'
+  | 'codex-protocol'
+  | 'codex-rpcError';
+
 export type ProviderState = {
   status: ProviderStatus;
   snapshot: UsageSnapshot | null;
   lastAttemptAtMs: number | null;
+  /** Diagnostic for the output channel. */
   error?: string;
+  issue?: ProviderIssue;
   /**
    * Set when reading the limits may have used them (Claude `/usage` was not handled as a local command): the automatic
    * refresh stays stopped until the next refresh on demand.

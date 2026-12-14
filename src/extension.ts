@@ -8,7 +8,10 @@ import { CodexProvider } from './providers/codex/provider';
 import { findExecutable } from './providers/executable';
 import { defaultCacheDirectory, UsageCache } from './services/cache';
 import { RefreshScheduler, refreshIntervalMs } from './services/scheduler';
+import { UsageManager } from './services/usageManager';
 import { stateKey, summarizeState } from './summary';
+import { PANEL_VIEW_ID, UsagePanelProvider } from './view/panelProvider';
+import { StatusBarController } from './view/statusBarController';
 
 const SECTION = 'aiUsagePanel';
 const CODEX_EXECUTABLE_PATH = 'codex.executablePath';
@@ -16,6 +19,7 @@ const CLAUDE_EXECUTABLE_PATH = 'claude.executablePath';
 const REFRESH_INTERVAL_SECONDS = 'refreshIntervalSeconds';
 /** Stop saved by the first implementation before unverified runs were recorded on disk. */
 const LEGACY_CLAUDE_HALT = 'claude.autoRefreshStopped';
+const REFRESHING_CONTEXT = 'aiUsagePanel.refreshing';
 
 let stopProviders: (() => Promise<void>) | undefined;
 
@@ -106,12 +110,23 @@ export function activate(context: vscode.ExtensionContext): void {
     claude.onDidChangeState(stateLogger(log, 'Claude')),
   );
 
+  const manager = new UsageManager({ claude, codex }, () =>
+    Promise.all([codexScheduler.refresh('manual'), claudeScheduler.refresh('manual')]),
+  );
   const interval = (): number =>
     refreshIntervalMs(vscode.workspace.getConfiguration(SECTION).get(REFRESH_INTERVAL_SECONDS));
-  const codexScheduler = new RefreshScheduler(() => codex.refreshOutcome(), interval());
+  const codexScheduler = new RefreshScheduler(manager.track('codex', () => codex.refreshOutcome()), interval());
   // An automatic refresh of Claude does not run while it is stopped (see ClaudeProvider): only a manual one resumes it.
-  const claudeScheduler = new RefreshScheduler((trigger) => claude.refreshOutcome(trigger), interval());
+  const claudeScheduler = new RefreshScheduler(
+    manager.track(
+      'claude',
+      (trigger, reading) => claude.refreshOutcome(trigger, reading),
+      (trigger) => trigger === 'manual' || claude.currentState.autoRefreshStopped !== true,
+    ),
+    interval(),
+  );
   const stop = (): Promise<void> => {
+    manager.dispose();
     codexScheduler.dispose();
     claudeScheduler.dispose();
     return Promise.all([codex.dispose(), claude.dispose()]).then(() => undefined);
@@ -126,9 +141,32 @@ export function activate(context: vscode.ExtensionContext): void {
     void claude.restart().then(() => claudeScheduler.refreshAgain());
   };
 
+  let refreshing = false;
+  const setRefreshingContext = (): void => {
+    if (manager.isRefreshing === refreshing) return;
+    refreshing = manager.isRefreshing;
+    void vscode.commands.executeCommand('setContext', REFRESHING_CONTEXT, refreshing);
+  };
+  const refreshAll = (): Promise<void> => manager.refreshAll();
   context.subscriptions.push(
-    vscode.commands.registerCommand('aiUsagePanel.refresh', () =>
-      Promise.all([codexScheduler.refresh('manual'), claudeScheduler.refresh('manual')]),
+    manager.onDidChange(setRefreshingContext),
+    new StatusBarController(manager, SECTION, 'aiUsagePanel.openPanel'),
+    vscode.window.registerWebviewViewProvider(
+      PANEL_VIEW_ID,
+      new UsagePanelProvider(context.extensionUri, manager, {
+        refresh: () => void refreshAll(),
+        // AIUP-8 replaces this with the setup guide of the provider.
+        showGuide: () => log.show(true),
+      }),
+    ),
+    vscode.commands.registerCommand('aiUsagePanel.refresh', refreshAll),
+    // Shown in place of the refresh button while a refresh runs; it is disabled, so it does nothing.
+    vscode.commands.registerCommand('aiUsagePanel.refreshing', () => undefined),
+    vscode.commands.registerCommand('aiUsagePanel.openPanel', () =>
+      vscode.commands.executeCommand(`${PANEL_VIEW_ID}.focus`),
+    ),
+    vscode.commands.registerCommand('aiUsagePanel.openSettings', () =>
+      vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension.id}`),
     ),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       restartCodex();
