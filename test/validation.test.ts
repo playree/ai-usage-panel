@@ -144,8 +144,16 @@ describe('parseUsageSnapshot', () => {
     schemaVersion: 1,
     provider: 'codex',
     windows: [
-      { id: 'codex.primary', kind: 'fiveHour', durationMinutes: 300, usedPercent: 0, resetsAtMs: 1797230155000 },
-      { id: 'codex.secondary', kind: 'weekly', durationMinutes: 10080, usedPercent: null, resetsAtMs: null },
+      { id: 'codex:primary', kind: 'fiveHour', bucket: null, durationMinutes: 300, usedPercent: 0, resetsAtMs: 1797230155000 },
+      { id: 'codex:secondary', kind: 'weekly', bucket: null, durationMinutes: 10080, usedPercent: null, resetsAtMs: null },
+      {
+        id: 'spark:primary',
+        kind: 'fiveHour',
+        bucket: { id: 'codex_spark', name: 'Spark' },
+        durationMinutes: 300,
+        usedPercent: 10,
+        resetsAtMs: 1797230155000,
+      },
     ],
     observedAtMs: 1797220000000,
     sourceUpdatedAtMs: null,
@@ -172,7 +180,7 @@ describe('parseUsageSnapshot', () => {
       windows: [{ id: 'w', kind: 'other', durationMinutes: 'long', usedPercent: Number.NaN, resetsAtMs: -1 }],
     });
     expect(parsed?.windows).toEqual([
-      { id: 'w', kind: 'other', durationMinutes: null, usedPercent: null, resetsAtMs: null },
+      { id: 'w', kind: 'other', bucket: null, durationMinutes: null, usedPercent: null, resetsAtMs: null },
     ]);
   });
 
@@ -190,6 +198,30 @@ describe('parseUsageSnapshot', () => {
       snapshot.windows[1],
       { ...snapshot.windows[1], kind: 'other', durationMinutes: null },
     ]);
+  });
+
+  it('reads a window without a bucket as one of the main limits', () => {
+    const { bucket: _bucket, ...withoutBucket } = snapshot.windows[0];
+    const parsed = parseUsageSnapshot({ ...snapshot, windows: [withoutBucket] });
+    expect(parsed?.windows).toEqual([snapshot.windows[0]]);
+  });
+
+  it('keeps only the known fields of a bucket and drops an unreadable name', () => {
+    const parsed = parseUsageSnapshot({
+      ...snapshot,
+      windows: [{ ...snapshot.windows[2], bucket: { id: 'codex_spark', name: 'a\nb', accountId: 'account' } }],
+    });
+    expect(parsed?.windows).toEqual([{ ...snapshot.windows[2], bucket: { id: 'codex_spark', name: null } }]);
+  });
+
+  it.each([
+    ['a string', 'codex_spark'],
+    ['an empty ID', { id: '', name: null }],
+    ['an ID with a space', { id: 'a b', name: null }],
+    ['a too long ID', { id: 'a'.repeat(65), name: null }],
+  ])('drops a window whose bucket is %s instead of showing it as a main limit', (_name, bucket) => {
+    const parsed = parseUsageSnapshot({ ...snapshot, windows: [{ ...snapshot.windows[2], bucket }] });
+    expect(parsed?.windows).toEqual([]);
   });
 
   it('drops windows that cannot be read', () => {

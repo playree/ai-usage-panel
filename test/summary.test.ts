@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest';
+import type { ProviderState, UsageWindow } from '../src/model';
+import { summarizeState } from '../src/summary';
+
+const NOW = Date.UTC(2026, 11, 14, 6, 0);
+const HOUR = 3_600_000;
+
+function window(overrides: Partial<UsageWindow>): UsageWindow {
+  return { id: 'w', kind: 'fiveHour', bucket: null, durationMinutes: 300, usedPercent: 2, resetsAtMs: NOW + 2 * HOUR, ...overrides };
+}
+
+function state(windows: UsageWindow[], overrides: Partial<ProviderState> = {}): ProviderState {
+  return {
+    status: 'ok',
+    snapshot: { schemaVersion: 1, provider: 'codex', windows, observedAtMs: NOW, sourceUpdatedAtMs: null },
+    lastAttemptAtMs: NOW,
+    ...overrides,
+  };
+}
+
+describe('summarizeState', () => {
+  it('describes each window', () => {
+    expect(
+      summarizeState(
+        state([
+          window({}),
+          window({ kind: 'weekly', durationMinutes: 10080, usedPercent: 44.5, resetsAtMs: NOW + 50 * HOUR }),
+          window({ kind: 'other', durationMinutes: 1440, usedPercent: null, resetsAtMs: null }),
+          window({ bucket: { id: 'codex_spark', name: 'Spark' }, resetsAtMs: NOW - 1 }),
+        ]),
+        NOW,
+      ),
+    ).toBe(
+      'ok: 5-hour 98% left (resets in 2h 0m), weekly 56% left (resets in 2d 2h), 1440-minute unknown, Spark 5-hour reset, awaiting refresh',
+    );
+  });
+
+  it('describes a state without a snapshot and its error', () => {
+    expect(summarizeState({ status: 'unauthenticated', snapshot: null, lastAttemptAtMs: NOW }, NOW)).toBe('unauthenticated');
+    expect(summarizeState(state([window({})], { status: 'error', error: 'initialize: timeout' }), NOW)).toBe(
+      'error [initialize: timeout]: 5-hour 98% left (resets in 2h 0m)',
+    );
+  });
+});

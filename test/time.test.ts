@@ -41,7 +41,7 @@ const tJa: Translate = (message, ...args) => {
 };
 
 function usageWindow(overrides: Partial<UsageWindow> = {}): UsageWindow {
-  return { id: 'w', kind: 'fiveHour', durationMinutes: 300, usedPercent: 40, resetsAtMs: NOW + HOUR, ...overrides };
+  return { id: 'w', kind: 'fiveHour', bucket: null, durationMinutes: 300, usedPercent: 40, resetsAtMs: NOW + HOUR, ...overrides };
 }
 
 describe('remainingPercent', () => {

@@ -36,7 +36,33 @@
   "activationEvents": [
     "onStartupFinished"
   ],
-  "contributes": {},
+  "contributes": {
+    "commands": [
+      {
+        "command": "aiUsagePanel.refresh",
+        "title": "%command.refresh.title%",
+        "category": "AI Usage Panel"
+      }
+    ],
+    "configuration": {
+      "title": "AI Usage Panel",
+      "properties": {
+        "aiUsagePanel.refreshIntervalSeconds": {
+          "type": "number",
+          "default": 300,
+          "minimum": 60,
+          "maximum": 86400,
+          "markdownDescription": "%config.refreshIntervalSeconds.description%"
+        },
+        "aiUsagePanel.codex.executablePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "%config.codex.executablePath.description%"
+        }
+      }
+    }
+  },
   "scripts": {
     "build": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",

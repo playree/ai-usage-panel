@@ -1,4 +1,12 @@
-import { PROVIDERS, WINDOW_KINDS, type Provider, type UsageSnapshot, type UsageWindow, type WindowKind } from './model';
+import {
+  PROVIDERS,
+  WINDOW_KINDS,
+  type Provider,
+  type UsageBucket,
+  type UsageSnapshot,
+  type UsageWindow,
+  type WindowKind,
+} from './model';
 
 /*
  * Takes only the values this extension needs out of JSON that comes from outside (the CLIs and the cache file). A
@@ -10,13 +18,16 @@ const FIVE_HOUR_MINUTES = 300;
 const WEEKLY_MINUTES = 10_080;
 /** The largest time a JavaScript Date can hold. */
 const MAX_EPOCH_MS = 8.64e15;
+const BUCKET_ID = /^[A-Za-z0-9._-]{1,64}$/;
+const MAX_BUCKET_NAME_LENGTH = 100;
 const ISO_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/;
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/** A plain JSON object (not null, not an array). */
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
@@ -62,6 +73,25 @@ export function classifyWindow(durationMinutes: number | null): WindowKind {
   return 'other';
 }
 
+/** The ID of a bucket of limits (Codex `limitId`): letters, digits, `.`, `_` and `-`, at most 64 characters. */
+export function toBucketId(value: unknown): string | null {
+  return typeof value === 'string' && BUCKET_ID.test(value) ? value : null;
+}
+
+/** The display name of a bucket (Codex `limitName`): a nonempty string without control characters, at most 100. */
+export function toBucketName(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const name = value.trim();
+  return name !== '' && name.length <= MAX_BUCKET_NAME_LENGTH && !/[\u0000-\u001f\u007f-\u009f]/.test(name) ? name : null;
+}
+
+/** A bucket, or null when it cannot be read. */
+export function parseUsageBucket(value: unknown): UsageBucket | null {
+  if (!isRecord(value)) return null;
+  const id = toBucketId(value.id);
+  return id === null ? null : { id, name: toBucketName(value.name) };
+}
+
 /** JSON.parse that returns undefined instead of throwing. */
 export function parseJson(text: string): unknown {
   try {
@@ -83,10 +113,16 @@ function parseUsageWindow(value: unknown): UsageWindow | null {
   if (!isRecord(value)) return null;
   const { id } = value;
   if (typeof id !== 'string' || id === '' || toWindowKind(value.kind) === null) return null;
+  // A missing bucket (a cache written before buckets were added) is the main limits. A bucket that cannot be read
+  // drops the window instead, so that it is never shown as one of the main limits.
+  const hasBucket = value.bucket !== undefined && value.bucket !== null;
+  const bucket = hasBucket ? parseUsageBucket(value.bucket) : null;
+  if (hasBucket && bucket === null) return null;
   const durationMinutes = toDurationMinutes(value.durationMinutes);
   return {
     id,
     kind: classifyWindow(durationMinutes),
+    bucket,
     durationMinutes,
     usedPercent: toPercent(value.usedPercent),
     resetsAtMs: toEpochMs(value.resetsAtMs),

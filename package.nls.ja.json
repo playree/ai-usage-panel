@@ -1,4 +1,7 @@
 {
   "displayName": "AI Usage Panel",
-  "description": "Claude Code と Codex の利用枠（5時間枠・週間枠）の残量を VS Code 内に表示します。"
+  "description": "Claude Code と Codex の利用枠（5時間枠・週間枠）の残量を VS Code 内に表示します。",
+  "command.refresh.title": "利用状況を更新",
+  "config.refreshIntervalSeconds.description": "利用枠を読み取る間隔（秒、60 以上）。失敗したときは、次の読み取りまでの間隔を最大 30 分まで延ばします。",
+  "config.codex.executablePath.description": "`codex app-server` として起動する Codex CLI（`codex`）の絶対パス。空のときは PATH から `codex` を探します。ユーザー設定の値だけを使い、ワークスペースの設定の値は無視します。Windows では `codex.exe` のパスを指定してください（npm の shim の `codex.cmd` にはまだ対応していません）。"
 }

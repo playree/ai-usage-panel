@@ -1,4 +1,7 @@
 {
   "displayName": "AI Usage Panel",
-  "description": "Shows the remaining usage limits of Claude Code and Codex (5-hour and weekly) in VS Code."
+  "description": "Shows the remaining usage limits of Claude Code and Codex (5-hour and weekly) in VS Code.",
+  "command.refresh.title": "Refresh Usage",
+  "config.refreshIntervalSeconds.description": "How often to read the usage limits, in seconds (at least 60). After a failure, the next read waits longer each time, up to 30 minutes.",
+  "config.codex.executablePath.description": "The absolute path of the Codex CLI (`codex`) to start as `codex app-server`. Leave empty to find `codex` on PATH. Read from the user settings only: a value in workspace settings is ignored. On Windows, give the path of `codex.exe`; the npm shim `codex.cmd` is not supported yet."
 }

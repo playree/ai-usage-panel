@@ -1,0 +1,350 @@
+import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from 'node:child_process';
+import * as fsPromises from 'node:fs/promises';
+import type { ProviderState, UsageSnapshot } from '../../model';
+import type { ExecutableResult } from './executable';
+import { mergeRateLimitsUpdate, parseAccount, parseRateLimits, toSnapshot, type CodexLimits } from './parse';
+import { JsonRpcClient, RpcRequestError, type RpcNotification } from './rpc';
+
+/*
+ * Reads the Codex rate limits from `codex app-server`, the local JSON-RPC server of the Codex CLI, started as a child
+ * process with the sign-in the CLI already has. The process is kept between refreshes (so that it can send
+ * `account/rateLimits/updated`) and stopped when it fails, when the sign-in cannot read limits (so that a new sign-in is
+ * picked up by the next start) and when the extension stops.
+ *
+ * Only initialize, initialized, account/read and account/rateLimits/read are sent: no thread or turn is started, so
+ * reading the limits does not use them. Responses, notifications and stderr hold account identifiers and paths: they
+ * are never logged, only counted or summarized.
+ */
+
+export type Logger = {
+  trace(message: string): void;
+  info(message: string): void;
+  warn(message: string): void;
+};
+
+export type UsageCacheLike = {
+  read(provider: 'codex'): Promise<UsageSnapshot | null>;
+  write(snapshot: UsageSnapshot): Promise<unknown>;
+};
+
+export type SpawnAppServer = (
+  command: string,
+  args: string[],
+  options: SpawnOptionsWithoutStdio,
+) => ChildProcessWithoutNullStreams;
+
+export type CodexProviderOptions = {
+  /** The version of this extension, sent as `clientInfo.version`. */
+  clientVersion: string;
+  /**
+   * The working directory of app-server: outside every workspace (the global storage of the extension), so that it
+   * does not read the `.codex/config.toml` of the folder that is open.
+   */
+  workDirectory: string;
+  findExecutable: () => Promise<ExecutableResult>;
+  cache: UsageCacheLike;
+  log: Logger;
+  spawn?: SpawnAppServer;
+  now?: () => number;
+  requestTimeoutMs?: number;
+  /** How long a stopped process may take to exit after SIGTERM before it is killed. */
+  killTimeoutMs?: number;
+};
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
+const DEFAULT_KILL_TIMEOUT_MS = 3_000;
+/** The JSON-RPC error app-server returns from account/rateLimits/read when the sign-in cannot read limits. */
+const AUTHENTICATION_REQUIRED = -32600;
+/** Spawn errors that mean the file cannot be run as the Codex CLI. */
+const NOT_RUNNABLE_CODES = new Set(['ENOENT', 'EACCES', 'ENOTDIR', 'EPERM', 'ENOEXEC']);
+
+class NotConfiguredError extends Error {
+  constructor(readonly detail: string) {
+    super(detail);
+  }
+}
+
+type Session = {
+  child: ChildProcessWithoutNullStreams;
+  client: JsonRpcClient;
+  ready: Promise<void>;
+  exited: Promise<void>;
+  spawnErrorCode: string | null;
+};
+
+function errorCode(error: unknown): string | null {
+  return error !== null && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+    ? error.code
+    : null;
+}
+
+function isRunning(child: ChildProcessWithoutNullStreams): boolean {
+  return child.pid !== undefined && child.exitCode === null && child.signalCode === null;
+}
+
+export class CodexProvider {
+  private state: ProviderState = { status: 'unknown', snapshot: null, lastAttemptAtMs: null };
+  private limits: CodexLimits | null = null;
+  private session: Session | null = null;
+  private readonly listeners = new Set<(state: ProviderState) => void>();
+  private readonly stderr = { lines: 0, errors: 0, warnings: 0 };
+  private disposed = false;
+  private readonly spawn: SpawnAppServer;
+  private readonly now: () => number;
+  private readonly requestTimeoutMs: number;
+  private readonly killTimeoutMs: number;
+
+  constructor(private readonly options: CodexProviderOptions) {
+    this.spawn = options.spawn ?? nodeSpawn;
+    this.now = options.now ?? Date.now;
+    this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    this.killTimeoutMs = options.killTimeoutMs ?? DEFAULT_KILL_TIMEOUT_MS;
+  }
+
+  get currentState(): ProviderState {
+    return this.state;
+  }
+
+  onDidChangeState(listener: (state: ProviderState) => void): { dispose(): void } {
+    this.listeners.add(listener);
+    return { dispose: () => this.listeners.delete(listener) };
+  }
+
+  /** Shows the saved snapshot (as cached) until the first refresh ends. */
+  async loadCached(): Promise<void> {
+    const snapshot = await this.options.cache.read('codex');
+    if (snapshot !== null && !this.disposed && this.state.status === 'unknown' && this.state.snapshot === null) {
+      this.setState({ status: 'cached', snapshot, lastAttemptAtMs: null });
+    }
+  }
+
+  /** Reads the limits now. Never throws: a failure is the `error` status, which the scheduler backs off from. */
+  async refresh(): Promise<ProviderState> {
+    if (this.disposed) return this.state;
+    const attemptAtMs = this.now();
+    try {
+      const session = await this.ensureSession();
+      const account = parseAccount(await this.request(session, 'account/read', {}));
+      if (account === 'unauthenticated' || account === 'unsupported') {
+        return this.signedOut(account, attemptAtMs);
+      }
+      const result = await this.request(session, 'account/rateLimits/read', { excludeResetCreditDetails: true });
+      const limits = parseRateLimits(result);
+      if (limits === null) throw new RpcRequestError('protocol', 'account/rateLimits/read', null, 'unreadable result');
+      this.limits = limits;
+      return await this.publish(limits, attemptAtMs);
+    } catch (error) {
+      return this.fail(error, attemptAtMs);
+    } finally {
+      this.logStderr();
+    }
+  }
+
+  /** Stops the process (for example, after the executable setting changed). The next refresh starts a new one. */
+  restart(): Promise<void> {
+    return this.stopSession();
+  }
+
+  /** Stops the process and drops the listeners. Resolves when the process has exited (or was killed). */
+  dispose(): Promise<void> {
+    this.disposed = true;
+    this.listeners.clear();
+    return this.stopSession();
+  }
+
+  private setState(state: ProviderState): ProviderState {
+    this.state = state;
+    for (const listener of this.listeners) listener(state);
+    return state;
+  }
+
+  private async publish(limits: CodexLimits, attemptAtMs: number | null): Promise<ProviderState> {
+    const snapshot = toSnapshot(limits, this.now());
+    try {
+      await this.options.cache.write(snapshot);
+    } catch (error) {
+      this.options.log.warn(`Codex: could not save the cache (${errorCode(error) ?? 'unknown error'})`);
+    }
+    // A notification merged while the cache was written has published newer limits already.
+    if (this.disposed || this.limits !== limits) return this.state;
+    return this.setState({
+      status: snapshot.windows.length === 0 ? 'unknown' : 'ok',
+      snapshot,
+      lastAttemptAtMs: attemptAtMs ?? this.state.lastAttemptAtMs,
+    });
+  }
+
+  private signedOut(status: 'unauthenticated' | 'unsupported', attemptAtMs: number): ProviderState {
+    // A new sign-in is read by a new process.
+    void this.stopSession();
+    this.limits = null;
+    return this.setState({ status, snapshot: null, lastAttemptAtMs: attemptAtMs });
+  }
+
+  private fail(error: unknown, attemptAtMs: number): ProviderState {
+    const spawnErrorCode = this.session?.spawnErrorCode ?? null;
+    void this.stopSession();
+    if (error instanceof NotConfiguredError) {
+      this.options.log.warn(`Codex: ${error.detail}`);
+      this.limits = null;
+      return this.setState({ status: 'notConfigured', snapshot: null, lastAttemptAtMs: attemptAtMs });
+    }
+    if (spawnErrorCode !== null && NOT_RUNNABLE_CODES.has(spawnErrorCode)) {
+      this.options.log.warn(`Codex: the Codex CLI could not be started (${spawnErrorCode})`);
+      this.limits = null;
+      return this.setState({ status: 'notConfigured', snapshot: null, lastAttemptAtMs: attemptAtMs });
+    }
+    if (
+      error instanceof RpcRequestError &&
+      error.reason === 'rpcError' &&
+      error.method === 'account/rateLimits/read' &&
+      error.code === AUTHENTICATION_REQUIRED
+    ) {
+      // account/read still says ChatGPT, but the sign-in cannot read limits: it has expired.
+      return this.signedOut('unauthenticated', attemptAtMs);
+    }
+    const detail = error instanceof RpcRequestError ? error.message : (errorCode(error) ?? 'unexpected error');
+    this.options.log.warn(`Codex: refresh failed: ${detail}`);
+    return this.setState({
+      status: 'error',
+      snapshot: this.state.snapshot,
+      lastAttemptAtMs: attemptAtMs,
+      error: detail,
+    });
+  }
+
+  private request(session: Session, method: string, params: unknown): Promise<unknown> {
+    return session.client.request(method, params, this.requestTimeoutMs);
+  }
+
+  private async ensureSession(): Promise<Session> {
+    if (this.session !== null && !this.session.client.closed) {
+      await this.session.ready;
+      return this.session;
+    }
+    await this.stopSession();
+
+    const executable = await this.options.findExecutable();
+    if (executable.ignoredSetting) {
+      this.options.log.warn('Codex: aiUsagePanel.codex.executablePath is not an absolute path and is ignored');
+    }
+    if (executable.kind === 'notFound') {
+      throw new NotConfiguredError(
+        executable.source === 'setting'
+          ? 'the file of aiUsagePanel.codex.executablePath cannot be run'
+          : 'the Codex CLI (codex) was not found on PATH',
+      );
+    }
+    if (executable.kind === 'unsupportedShim') {
+      throw new NotConfiguredError(
+        'only a script shim of the Codex CLI (codex.cmd) was found, which is not supported yet; set aiUsagePanel.codex.executablePath to codex.exe',
+      );
+    }
+
+    await fsPromises.mkdir(this.options.workDirectory, { recursive: true });
+    const session = this.startSession(executable.path);
+    this.session = session;
+    await session.ready;
+    return session;
+  }
+
+  private startSession(command: string): Session {
+    const child = this.spawn(command, ['app-server'], {
+      cwd: this.options.workDirectory,
+      shell: false,
+      windowsHide: true,
+    });
+    const session: Session = {
+      child,
+      client: new JsonRpcClient(child.stdout, child.stdin, {
+        // A notification can come in the same chunk as the response before it. It is applied after the code that
+        // awaits that response has run, so that it merges into the limits of that response.
+        onNotification: (notification) => setImmediate(() => this.onNotification(session, notification)),
+      }),
+      ready: Promise.resolve(),
+      exited: new Promise((resolve) => {
+        child.once('close', () => resolve());
+        // A process that could not be started has no 'close' to wait for.
+        child.once('error', () => {
+          if (child.pid === undefined) resolve();
+        });
+      }),
+      spawnErrorCode: null,
+    };
+    child.on('error', (error) => {
+      session.spawnErrorCode ??= errorCode(error) ?? 'unknown';
+      session.client.close('closed', `spawn failed (${session.spawnErrorCode})`);
+    });
+    child.on('exit', (code, signal) => {
+      session.client.close('closed', `exited (${signal ?? `code ${code}`})`);
+      if (this.session === session) this.options.log.info(`Codex: app-server exited (${signal ?? `code ${code}`})`);
+    });
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => this.countStderr(chunk));
+    // Ignore an error of stdin here: the client sees it and closes.
+    child.stdin.on('error', () => undefined);
+
+    session.ready = (async () => {
+      await this.request(session, 'initialize', {
+        clientInfo: { name: 'ai-usage-panel', title: 'AI Usage Panel', version: this.options.clientVersion },
+        capabilities: null,
+      });
+      session.client.notify('initialized');
+    })();
+    // The caller awaits ready; this only keeps a failure that nobody awaits from being reported as unhandled.
+    session.ready.catch(() => undefined);
+    return session;
+  }
+
+  private onNotification(session: Session, notification: RpcNotification): void {
+    if (session !== this.session || this.disposed || notification.method !== 'account/rateLimits/updated') return;
+    // Not needed for the limits to be shown: refreshes read them anyway. Merged only into a successful read of this
+    // sign-in (the limits are cleared when it signs out or fails to read them).
+    const merged = mergeRateLimitsUpdate(this.limits, notification.params);
+    if (merged === null || merged === this.limits) return;
+    this.limits = merged;
+    this.options.log.trace('Codex: rate limits updated by app-server');
+    void this.publish(merged, null);
+  }
+
+  private countStderr(chunk: string): void {
+    for (const line of chunk.split('\n')) {
+      if (line.trim() === '') continue;
+      this.stderr.lines++;
+      if (/\bERROR\b/.test(line)) this.stderr.errors++;
+      else if (/\bWARN(ING)?\b/.test(line)) this.stderr.warnings++;
+    }
+  }
+
+  /** Logs how much app-server wrote to stderr since the last refresh, never what it wrote (it holds paths and IDs). */
+  private logStderr(): void {
+    const { lines, errors, warnings } = this.stderr;
+    if (lines === 0) return;
+    this.options.log.info(`Codex: app-server wrote ${lines} lines to stderr (${errors} errors, ${warnings} warnings)`);
+    this.stderr.lines = this.stderr.errors = this.stderr.warnings = 0;
+  }
+
+  private async stopSession(): Promise<void> {
+    const session = this.session;
+    if (session === null) return;
+    this.session = null;
+    session.client.close('closed', 'stopped');
+    const { child } = session;
+    child.stdin.end();
+    if (!isRunning(child)) return;
+    child.kill('SIGTERM');
+    let killTimer: NodeJS.Timeout | undefined;
+    let giveUpTimer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      session.exited,
+      new Promise<void>((resolve) => {
+        killTimer = setTimeout(() => {
+          if (isRunning(child)) child.kill('SIGKILL');
+          giveUpTimer = setTimeout(resolve, this.killTimeoutMs);
+        }, this.killTimeoutMs);
+      }),
+    ]);
+    clearTimeout(killTimer);
+    clearTimeout(giveUpTimer);
+  }
+}
