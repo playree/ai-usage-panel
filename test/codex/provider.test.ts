@@ -1,7 +1,8 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { ChildProcess, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ProviderState, UsageSnapshot } from '../../src/model';
 import type { ExecutableResult } from '../../src/providers/executable';
@@ -219,6 +220,25 @@ describe('CodexProvider', () => {
     expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured' });
     expect(h.logs.join('\n')).toContain('ENOENT');
     expect(h.logs.join('\n')).not.toContain(workDirectory);
+  });
+
+  it('reports an OS resource error as a start failure', async () => {
+    const h = createHarness({
+      spawn: () => {
+        const stdin = new PassThrough();
+        const stdout = new PassThrough();
+        const stderr = new PassThrough();
+        const stdio: ChildProcessWithoutNullStreams['stdio'] = [stdin, stdout, stderr, null, null];
+        const child = Object.assign(new ChildProcess(), { stdin, stdout, stderr, stdio });
+        queueMicrotask(() => child.emit('error', Object.assign(new Error('spawn failed'), { code: 'EAGAIN' })));
+        return child;
+      },
+    });
+    expect(await h.provider.refresh()).toMatchObject({
+      status: 'error',
+      issue: 'cliStart',
+      error: expect.stringContaining('EAGAIN'),
+    });
   });
 
   it.each([

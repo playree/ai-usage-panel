@@ -1,5 +1,5 @@
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from 'node:child_process';
-import type { ProviderState, UsageSnapshot } from '../../model';
+import type { ProviderIssue, ProviderState, UsageSnapshot } from '../../model';
 import type { RefreshOutcome } from '../../services/scheduler';
 import type { ExecutableResult } from '../executable';
 import { mergeRateLimitsUpdate, parseAccount, parseRateLimits, toSnapshot, type CodexLimits } from './parse';
@@ -248,13 +248,16 @@ export class CodexProvider {
       return this.signedOut('unauthenticated', attemptAtMs);
     }
     const detail = error instanceof RpcRequestError ? error.message : (errorCode(error) ?? 'unexpected error');
+    let issue: ProviderIssue | undefined;
+    if (spawnErrorCode !== null) issue = 'cliStart';
+    else if (error instanceof RpcRequestError) issue = `codex-${error.reason}`;
     this.options.log.warn(`Codex: refresh failed: ${detail}`);
     return this.setState({
       status: 'error',
       snapshot: this.state.snapshot,
       lastAttemptAtMs: attemptAtMs,
       error: detail,
-      issue: error instanceof RpcRequestError ? `codex-${error.reason}` : undefined,
+      issue,
     });
   }
 
