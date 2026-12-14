@@ -1,0 +1,112 @@
+import { PROVIDERS, WINDOW_KINDS, type Provider, type UsageSnapshot, type UsageWindow, type WindowKind } from './model';
+
+/*
+ * Takes only the values this extension needs out of JSON that comes from outside (the CLIs and the cache file). A
+ * value of the wrong type, missing or out of range becomes null: unknown stays unknown and is never read as 0. Nothing
+ * here throws.
+ */
+
+const FIVE_HOUR_MINUTES = 300;
+const WEEKLY_MINUTES = 10_080;
+/** The largest time a JavaScript Date can hold. */
+const MAX_EPOCH_MS = 8.64e15;
+const ISO_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** A used percentage from 0 to 100. Strings such as "50" are not accepted. */
+export function toPercent(value: unknown): number | null {
+  return isFiniteNumber(value) && value >= 0 && value <= 100 ? value : null;
+}
+
+/** A positive time in epoch milliseconds that a Date can hold. */
+export function toEpochMs(value: unknown): number | null {
+  return isFiniteNumber(value) && value > 0 && value <= MAX_EPOCH_MS ? value : null;
+}
+
+/** A positive time in epoch seconds (Codex `resetsAt`, Claude Code status line `resets_at`), as milliseconds. */
+export function toEpochMsFromSeconds(value: unknown): number | null {
+  const seconds = toEpochMs(value);
+  return seconds === null ? null : toEpochMs(seconds * 1000);
+}
+
+/** An ISO 8601 date and time with an explicit time zone (Claude Code `/usage` `resets_at`), as milliseconds. */
+export function toEpochMsFromIso(value: unknown): number | null {
+  const match = typeof value === 'string' ? ISO_DATE_TIME.exec(value) : null;
+  if (match === null) return null;
+  const [year, month, day, hour, minute, second, offsetHour, offsetMinute] = match
+    .slice(1)
+    .map((part) => (part === undefined ? 0 : Number(part)));
+  // Date.parse moves an impossible date such as February 30 to the next month instead of rejecting it.
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  if (hour > 23 || minute > 59 || second > 59 || offsetHour > 23 || offsetMinute > 59) return null;
+  return toEpochMs(Date.parse(value as string));
+}
+
+/** The length of a window in minutes. */
+export function toDurationMinutes(value: unknown): number | null {
+  return isFiniteNumber(value) && value > 0 ? value : null;
+}
+
+/** Decides the kind of a window by its length, not by its position (Codex primary / secondary). */
+export function classifyWindow(durationMinutes: number | null): WindowKind {
+  if (durationMinutes === FIVE_HOUR_MINUTES) return 'fiveHour';
+  if (durationMinutes === WEEKLY_MINUTES) return 'weekly';
+  return 'other';
+}
+
+/** JSON.parse that returns undefined instead of throwing. */
+export function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+function toProvider(value: unknown): Provider | null {
+  return PROVIDERS.find((provider) => provider === value) ?? null;
+}
+
+function toWindowKind(value: unknown): WindowKind | null {
+  return WINDOW_KINDS.find((kind) => kind === value) ?? null;
+}
+
+function parseUsageWindow(value: unknown): UsageWindow | null {
+  if (!isRecord(value)) return null;
+  const { id } = value;
+  if (typeof id !== 'string' || id === '' || toWindowKind(value.kind) === null) return null;
+  const durationMinutes = toDurationMinutes(value.durationMinutes);
+  return {
+    id,
+    kind: classifyWindow(durationMinutes),
+    durationMinutes,
+    usedPercent: toPercent(value.usedPercent),
+    resetsAtMs: toEpochMs(value.resetsAtMs),
+  };
+}
+
+/**
+ * A UsageSnapshot (as saved in the cache), rebuilt from its known fields only so that no other key is kept. Windows
+ * that cannot be read are dropped; a snapshot whose own fields cannot be read is null.
+ */
+export function parseUsageSnapshot(value: unknown): UsageSnapshot | null {
+  if (!isRecord(value) || value.schemaVersion !== 1 || !Array.isArray(value.windows)) return null;
+  const provider = toProvider(value.provider);
+  const observedAtMs = toEpochMs(value.observedAtMs);
+  if (provider === null || observedAtMs === null) return null;
+  return {
+    schemaVersion: 1,
+    provider,
+    windows: value.windows.map(parseUsageWindow).filter((window) => window !== null),
+    observedAtMs,
+    sourceUpdatedAtMs: toEpochMs(value.sourceUpdatedAtMs),
+  };
+}

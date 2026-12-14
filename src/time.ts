@@ -1,0 +1,78 @@
+import type { UsageWindow } from './model';
+
+/**
+ * Translates an English message with {0}-style placeholders. The extension passes `vscode.l10n.t`, so this module does
+ * not depend on the VS Code API; every message given to it has a Japanese entry in l10n/bundle.l10n.ja.json.
+ */
+export type Translate = (message: string, ...args: Array<string | number | boolean>) => string;
+
+const MINUTE_MS = 60_000;
+const HOUR_MINUTES = 60;
+const DAY_MINUTES = 24 * HOUR_MINUTES;
+
+/** How old a snapshot may be before it is shown as stale. */
+export const DEFAULT_STALE_AFTER_MS = 15 * MINUTE_MS;
+
+/** The remaining percentage to show: 100 − used, rounded to a whole number from 0 to 100 (99.6% used → 0% left). */
+export function remainingPercent(usedPercent: number | null): number | null {
+  if (usedPercent === null) return null;
+  return Math.min(100, Math.max(0, Math.round(100 - usedPercent)));
+}
+
+/**
+ * - `ok`: the used percentage is known and the window has not been reset yet.
+ * - `awaitingRefresh`: the reset time has passed. The window is not assumed to be back at 100% until it is read again.
+ * - `unknown`: the used percentage is unknown.
+ */
+export type WindowStatus = 'ok' | 'awaitingRefresh' | 'unknown';
+
+export function windowStatus(window: UsageWindow, nowMs: number): WindowStatus {
+  if (window.resetsAtMs !== null && window.resetsAtMs <= nowMs) return 'awaitingRefresh';
+  if (window.usedPercent === null) return 'unknown';
+  return 'ok';
+}
+
+export type WindowView = {
+  status: WindowStatus;
+  /** null unless the status is ok. */
+  remainingPercent: number | null;
+  /** Time left until the reset; null when the reset time is unknown or has passed. */
+  resetInMs: number | null;
+};
+
+export function describeWindow(window: UsageWindow, nowMs: number): WindowView {
+  const status = windowStatus(window, nowMs);
+  return {
+    status,
+    remainingPercent: status === 'ok' ? remainingPercent(window.usedPercent) : null,
+    resetInMs: status !== 'awaitingRefresh' && window.resetsAtMs !== null ? window.resetsAtMs - nowMs : null,
+  };
+}
+
+/**
+ * The time left until a reset, such as "2h 15m" or "3d 12h". It is rounded up to the minute, so it does not read 0m
+ * while time is left.
+ */
+export function formatDuration(ms: number, t: Translate): string {
+  const totalMinutes = Math.max(0, Math.ceil(ms / MINUTE_MS));
+  const days = Math.floor(totalMinutes / DAY_MINUTES);
+  const hours = Math.floor((totalMinutes % DAY_MINUTES) / HOUR_MINUTES);
+  const minutes = totalMinutes % HOUR_MINUTES;
+  if (days > 0) return t('{0}d {1}h', days, hours);
+  if (hours > 0) return t('{0}h {1}m', hours, minutes);
+  return t('{0}m', minutes);
+}
+
+/** How long ago a time was, such as "1m ago", rounded down. A time in the future (clock skew) reads "just now". */
+export function formatRelative(pastMs: number, nowMs: number, t: Translate): string {
+  const minutes = Math.floor((nowMs - pastMs) / MINUTE_MS);
+  if (minutes < 1) return t('just now');
+  if (minutes < HOUR_MINUTES) return t('{0}m ago', minutes);
+  if (minutes < DAY_MINUTES) return t('{0}h ago', Math.floor(minutes / HOUR_MINUTES));
+  return t('{0}d ago', Math.floor(minutes / DAY_MINUTES));
+}
+
+/** Whether a snapshot observed at observedAtMs is older than staleAfterMs. */
+export function isStale(observedAtMs: number, nowMs: number, staleAfterMs: number = DEFAULT_STALE_AFTER_MS): boolean {
+  return nowMs - observedAtMs > staleAfterMs;
+}
