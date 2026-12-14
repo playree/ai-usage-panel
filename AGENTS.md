@@ -1,0 +1,63 @@
+# AGENTS.md
+
+このリポジトリで作業する AI コーディングエージェント（Claude Code・Codex など）への指示。CLAUDE.md はこのファイルを取り込む（`@AGENTS.md`）だけなので、指示はこのファイルに書く。このファイルは Codex の既定の読み込み上限（32 KiB）以内に保つ（`test/agentsMd.test.ts` が検査する）。
+
+## ブランチ運用
+
+- `main` で直接作業・コミットしない。ファイルを変更する前に、最新の `main` から作業ブランチを作成して切り替える。Devuntu のチケット（ボード `AIUP`）に対応するときは `feature/AIUP-<番号>`（例 `feature/AIUP-1`）、それ以外は `feature/<内容を表す名前>` にする。
+- `main` への反映は PR 経由で行う。
+- PR を作る前に、差分をセルフコードレビュー（Claude Code は `/code-review`、Codex は `/review` または `codex review --base main`）し、指摘を反映してから PR を作る。
+
+## コミット
+
+- コミットメッセージは変更内容を日本語の 1 行にまとめる（本文は書かない）。
+- チケットに対応するときは、末尾にチケット ID を付ける（例: `プロジェクトの雛形を作成 (AIUP-1)`）。
+- コミットと Pull Request には、個人情報（氏名・メールアドレス）や URL を含めない（`Co-Authored-By` などの署名の行も付けない）。
+
+## Pull Request
+
+- 説明は箇条書き程度に簡潔にまとめる。
+- CodeRabbit の手動レビュー依頼や再実行は、人が必要なタイミングで行う。AI は `@coderabbitai review` などのコメント投稿、`Trigger review` チェックボックスの操作、API などを使って CodeRabbit のレビューを起動しない。
+
+## 概要
+
+VS Code 拡張「AI Usage Panel」（`playree.ai-usage-panel`）。Claude Code と Codex CLI のサブスクリプションの利用枠（5 時間枠・週間枠）の残量とリセットまでの時間を、ステータスバーとサイドバーのパネルに表示する。利用者向けの仕様は [README.md](README.md)（英語）・[README.ja.md](README.ja.md)（日本語）が正（英日を同じ内容で保守する）。
+
+守ること:
+
+- 公式 CLI の仕組みだけを使う。Claude は Claude Code の StatusLine コマンドが受け取る JSON（`rate_limits`）、Codex は `codex app-server` の JSON-RPC（`account/rateLimits/read`）。MCP・外部サーバー・非公開 API・ブラウザーの Cookie・認証トークンの読み取りは使わない。
+- 更新のために AI へプロンプトを送らない（利用枠を消費する操作をしない）。
+- 取得できない値を推測しない。不明は不明として表示し、リセット時刻を過ぎた枠を残量 100% とみなさない。
+- プロンプト・会話・作業ディレクトリ・アカウント識別子（メールアドレス・アカウント ID）・トークンを保存もログ出力もしない。テレメトリーは持たない。
+- ユーザーの `~/.claude/settings.json` は、利用者が明示的にコマンドを実行したときだけ、確認とバックアップの後に変更する。ワークスペース由来の設定から任意のコマンドを実行しない。
+
+## コマンド
+
+パッケージマネージャは pnpm。lint / formatter の設定はない。
+
+```sh
+pnpm build        # esbuild で dist/extension.js を出力
+pnpm watch        # 監視ビルド
+pnpm typecheck    # tsc --noEmit（src, test, scripts, esbuild.mjs。.mjs も checkJs で検査）
+pnpm test         # vitest run
+pnpm exec vitest run test/packageJson.test.ts -t 'テスト名の一部'   # 単一テスト
+pnpm package      # vsce で .vsix を作成（vscode:prepublish で production ビルドも行う）
+```
+
+バンドルの設定は [scripts/build-options.mjs](scripts/build-options.mjs) の `buildOptions` にある。npm の依存は esbuild でバンドルするので `devDependencies` に置き、vsix には `node_modules` を入れない（`--no-dependencies`）。
+
+CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）は main への push と PR で `typecheck`・`test`・`package` を実行し、.vsix を成果物としてアップロードする。
+
+動作確認は VS Code の F5（`.vscode/launch.json` の "Run Extension"）。ビルド後に拡張開発ホストが起動する。ログは出力パネルの「AI Usage Panel」に出る。
+
+## テスト
+
+vitest のテストは VS Code API を使わない純粋なモジュールだけを対象にする。VS Code API に依存する部分は薄く保ち、判定や整形のロジックは純粋な関数に分けてテストする。拡張ホストと webview の挙動は F5 で手動確認する。
+
+## その他の注意
+
+- `contributes` の文字列は `package.nls.json` / `package.nls.ja.json` にある。両方を更新すること（`test/packageJson.test.ts` が検査する）。
+- ステータスバー・パネル・通知に出す文言は英語の原文を `vscode.l10n.t` に通し、日本語訳を `l10n/bundle.l10n.ja.json` に追加すること。webview 側の文言は拡張ホストで翻訳して渡す。
+- `.vscodeignore` はホワイトリスト方式。実行時に必要なファイルを増やしたら追記すること。
+- 利用者に見える変更は [CHANGELOG.md](CHANGELOG.md) の `Unreleased` に書く。
+- CodeRabbit のレビュー言語は日本語（`.coderabbit.yaml`）。

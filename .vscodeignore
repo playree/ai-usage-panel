@@ -1,0 +1,8 @@
+**
+!dist/extension.js
+!package.nls.json
+!package.nls.ja.json
+!l10n/**
+!README.md
+!CHANGELOG.md
+!LICENSE
