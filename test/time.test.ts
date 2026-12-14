@@ -7,6 +7,7 @@ import {
   formatDuration,
   formatRelative,
   isStale,
+  remainingLevel,
   remainingPercent,
   windowStatus,
   type Translate,
@@ -59,6 +60,19 @@ describe('remainingPercent', () => {
 
   it('is null when the used percentage is unknown', () => {
     expect(remainingPercent(null)).toBeNull();
+  });
+});
+
+describe('remainingLevel', () => {
+  it.each([
+    [100, 'high'],
+    [50, 'high'],
+    [49, 'medium'],
+    [20, 'medium'],
+    [19, 'low'],
+    [0, 'low'],
+  ] as const)('is %s%% left → %s', (remaining, level) => {
+    expect(remainingLevel(remaining)).toBe(level);
   });
 });
 

@@ -1,4 +1,4 @@
-import { describeWindow, formatDuration, formatRelative, isStale, type Translate } from '../time';
+import { describeWindow, formatDuration, formatRelative, isStale, remainingLevel, type Translate } from '../time';
 import {
   fillPlaceholders,
   type CardModel,
@@ -22,6 +22,7 @@ const root = document.getElementById('root') as HTMLElement;
 const SECOND_MS = 1000;
 const MINUTE_MS = 60_000;
 const UNKNOWN_TEXT = '—';
+const LEVELS = ['high', 'medium', 'low'] as const;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** A warning sign (the codicon "warning"), drawn inline so that no font or image is loaded. */
 const WARNING_PATH =
@@ -96,6 +97,8 @@ function renderWindow(window: WindowModel): HTMLElement {
     const remaining = view.remainingPercent;
     value.textContent = remaining === null ? UNKNOWN_TEXT : t('{0}% left', remaining);
     fill.style.width = `${remaining ?? 0}%`;
+    const level = remaining === null ? null : remainingLevel(remaining);
+    for (const name of LEVELS) bar.classList.toggle(`level-${name}`, name === level);
     if (remaining === null) {
       bar.removeAttribute('aria-valuenow');
       bar.setAttribute('aria-valuetext', awaiting ? t('Awaiting refresh') : t('Unknown'));

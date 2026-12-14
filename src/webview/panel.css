@@ -1,6 +1,6 @@
 /*
  * The panel follows the colour theme through the VS Code theme variables. Every state is also told in words, so the
- * colours (the accent of each service, the warning colour) are never the only sign.
+ * colours (of the bars by how much is left, the warning colour) are never the only sign.
  */
 
 body {
@@ -12,19 +12,10 @@ body {
 }
 
 .card {
-  --accent: var(--vscode-progressBar-background);
   margin-top: 10px;
   padding: 8px 10px 10px;
   border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, rgba(128, 128, 128, 0.35)));
   border-radius: 4px;
-}
-
-.card-claude {
-  --accent: var(--vscode-charts-orange, #d18616);
-}
-
-.card-codex {
-  --accent: var(--vscode-charts-green, #388a34);
 }
 
 body.vscode-high-contrast .card,
@@ -79,12 +70,25 @@ body.vscode-high-contrast-light .card {
   margin-top: 4px;
   overflow: hidden;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: color-mix(in srgb, var(--vscode-foreground) 15%, transparent);
+}
+
+/* 50% or more left, 20% or more, less than 20% (remainingLevel in src/time.ts). */
+.bar.level-high {
+  --level: var(--vscode-charts-green, #388a34);
+}
+
+.bar.level-medium {
+  --level: var(--vscode-charts-yellow, #bf8803);
+}
+
+.bar.level-low {
+  --level: var(--vscode-charts-red, #e51400);
 }
 
 .bar-fill {
   height: 100%;
-  background: var(--accent);
+  background: var(--level, transparent);
 }
 
 body.vscode-high-contrast .bar,

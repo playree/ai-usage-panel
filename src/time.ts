@@ -22,6 +22,19 @@ export function remainingPercent(usedPercent: number | null): number | null {
   return Math.min(100, Math.max(0, Math.round(100 - usedPercent)));
 }
 
+/** The remaining percentage from which a window is shown as `high`, and below which as `low`. */
+const HIGH_REMAINING_PERCENT = 50;
+const LOW_REMAINING_PERCENT = 20;
+
+/** How much of a window is left, for the colour of its bar: 50% or more, 20% or more, or less than 20%. */
+export type RemainingLevel = 'high' | 'medium' | 'low';
+
+export function remainingLevel(remaining: number): RemainingLevel {
+  if (remaining >= HIGH_REMAINING_PERCENT) return 'high';
+  if (remaining >= LOW_REMAINING_PERCENT) return 'medium';
+  return 'low';
+}
+
 /**
  * - `ok`: the used percentage is known and the window has not been reset yet.
  * - `awaitingRefresh`: the reset time has passed. The window is not assumed to be back at 100% until it is read again.
