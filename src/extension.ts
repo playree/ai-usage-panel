@@ -3,6 +3,7 @@ import * as fsPromises from 'node:fs/promises';
 import * as vscode from 'vscode';
 import type { ProviderState } from './model';
 import { ClaudeProvider } from './providers/claude/provider';
+import { ClaudeRunGuard } from './providers/claude/runGuard';
 import { CodexProvider } from './providers/codex/provider';
 import { findExecutable } from './providers/executable';
 import { defaultCacheDirectory, UsageCache } from './services/cache';
@@ -13,8 +14,8 @@ const SECTION = 'aiUsagePanel';
 const CODEX_EXECUTABLE_PATH = 'codex.executablePath';
 const CLAUDE_EXECUTABLE_PATH = 'claude.executablePath';
 const REFRESH_INTERVAL_SECONDS = 'refreshIntervalSeconds';
-/** The global state key that keeps the automatic refresh of Claude stopped across windows and reloads. */
-const CLAUDE_AUTO_REFRESH_STOPPED = 'claude.autoRefreshStopped';
+/** Stop saved by the first implementation before unverified runs were recorded on disk. */
+const LEGACY_CLAUDE_HALT = 'claude.autoRefreshStopped';
 
 let stopProviders: (() => Promise<void>) | undefined;
 
@@ -72,6 +73,7 @@ export function activate(context: vscode.ExtensionContext): void {
   log.info(`Activated (version ${context.extension.packageJSON.version})`);
 
   const cache = new UsageCache(defaultCacheDirectory());
+  const claudeRunGuard = new ClaudeRunGuard(cache.directory);
   const globalStorage = context.globalStorageUri.fsPath;
   const codex = new CodexProvider({
     clientVersion: String(context.extension.packageJSON.version),
@@ -87,9 +89,16 @@ export function activate(context: vscode.ExtensionContext): void {
     findExecutable: () => findUserExecutable('claude', CLAUDE_EXECUTABLE_PATH),
     cache,
     log,
-    haltStore: {
-      get: () => context.globalState.get<boolean>(CLAUDE_AUTO_REFRESH_STOPPED) === true,
-      set: (halted) => context.globalState.update(CLAUDE_AUTO_REFRESH_STOPPED, halted ? true : undefined),
+    runGuard: {
+      withLock: (operation) => claudeRunGuard.withLock(operation),
+      isPending: async () => await claudeRunGuard.isPending() || context.globalState.get<boolean>(LEGACY_CLAUDE_HALT) === true,
+      markPending: () => claudeRunGuard.markPending(),
+      clearPending: async () => {
+        if (context.globalState.get<boolean>(LEGACY_CLAUDE_HALT) === true) {
+          await context.globalState.update(LEGACY_CLAUDE_HALT, undefined);
+        }
+        await claudeRunGuard.clearPending();
+      },
     },
   });
   context.subscriptions.push(

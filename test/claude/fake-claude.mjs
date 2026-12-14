@@ -3,7 +3,8 @@
 //   ok, unauthenticated, apiKey, bedrock, noInit (no report and no init line), consumed (num_turns 1),
 //   costly (total_cost_usd > 0), notLocal (no local_command), noResult, isError (result is_error), garbage (a line
 //   that is not JSON before the output), badLimits (limits is not an array), empty (limits is []), oldVersion,
-//   badVersion, hang (never ends /usage), ignoreSigterm (hang, and keeps running after SIGTERM), flood (writes more
+//   badVersion, nonzeroVersion, hangVersion, missingReport, badAuth, hang (never ends /usage),
+//   ignoreSigterm (hang, and keeps running after SIGTERM), flood (writes more
 //   than the provider reads), exitCode (ok output, then exit 1).
 // Every mode writes a line with a path and an ID to stderr: the provider must count it, never log it.
 import { readFileSync } from 'node:fs';
@@ -27,6 +28,17 @@ if (args[0] === '--version') {
   if (mode === 'oldVersion') process.stdout.write('2.1.345 (Claude Code)\n');
   else if (mode === 'badVersion') process.stdout.write('Claude Code\n');
   else process.stdout.write('2.1.346 (Claude Code)\n');
+  if (mode === 'nonzeroVersion') process.exitCode = 1;
+  if (mode === 'hangVersion') hang();
+} else if (args.join(' ') === '--safe-mode auth status') {
+  const auth = {
+    loggedIn: mode !== 'unauthenticated',
+    authMethod: { unauthenticated: 'none', apiKey: 'api_key', bedrock: 'third_party' }[mode] ?? 'claude.ai',
+    configDirectory: '/home/user/.claude',
+    email: 'secret-auth@example.com',
+  };
+  process.stdout.write(mode === 'badAuth' ? 'not json\n' : JSON.stringify(auth));
+  process.exitCode = auth.loggedIn ? 0 : 1;
 } else {
   const expected = ['-p', '/usage', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--safe-mode'];
   if (JSON.stringify(args) !== JSON.stringify(expected)) {
@@ -50,6 +62,12 @@ if (args[0] === '--version') {
     case 'noInit':
       print(fixture('usage.unauthenticated.stream.jsonl').filter((message) => message.type !== 'system'));
       break;
+    case 'missingReport':
+    case 'badAuth': {
+      const { usage_report: _, ...withoutReport } = assistant;
+      print([...init, withoutReport, result]);
+      break;
+    }
     case 'consumed':
       print([...init, assistant, { ...result, num_turns: 1 }]);
       break;

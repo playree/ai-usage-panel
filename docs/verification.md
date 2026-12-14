@@ -173,17 +173,17 @@ claude -p /usage --output-format stream-json --verbose --no-session-persistence 
 
 ### 未ログイン・API キー・クラウドプロバイダーでの結果（AIUP-5 で追加）
 
-空の `CLAUDE_CONFIG_DIR`（未ログイン）、ダミーの `ANTHROPIC_API_KEY`、`CLAUDE_CODE_USE_BEDROCK=1`（認証情報なし）で同じコマンドを実行した（Claude Code 2.1.346、Linux）。どれも result は `local_command: "usage"`・`num_turns: 0`・`total_cost_usd: 0`・`is_error: false` で、assistant メッセージに `usage_report` がなく、文章は `/cost` と同じ「Estimated cost: $0.0000 …」だった。区別は `system:init` の項目でできる。
+空の `CLAUDE_CONFIG_DIR`（未ログイン）、ダミーの `ANTHROPIC_API_KEY`、`CLAUDE_CODE_USE_BEDROCK=1`（認証情報なし）で同じコマンドを実行した（Claude Code 2.1.346、Linux）。どれも result は `local_command: "usage"`・`num_turns: 0`・`total_cost_usd: 0`・`is_error: false` で、assistant メッセージに `usage_report` がなく、文章は `/cost` と同じ「Estimated cost: $0.0000 …」だった。ログイン済みと未ログインの `system:init` には同じ認証情報が出る。利用枠が欠けた理由を確かめるため、同じ CLI の `claude --safe-mode auth status` の JSON と終了コードを確認した。
 
-| 状態 | `apiKeySource` | `served_by_anthropic` | `usage_report` | フィクスチャ |
+| 状態 | `apiKeySource` | `served_by_anthropic` | `usage_report` | `auth status` の終了コード・`loggedIn`・`authMethod` |
 | --- | --- | --- | --- | --- |
-| サブスクリプションでログイン済み | `none` | `true` | あり | `usage.stream.jsonl` |
-| 未ログイン | `none` | `true` | なし | `usage.unauthenticated.stream.jsonl` |
-| API キー | `ANTHROPIC_API_KEY` | `true` | なし | `usage.api-key.stream.jsonl` |
-| Amazon Bedrock | `none` | `false` | なし | `usage.bedrock.stream.jsonl` |
+| サブスクリプションでログイン済み | `none` | `true` | あり | 取得成功時は実行不要 |
+| 未ログイン | `none` | `true` | なし | `1`・`false`・`none` |
+| API キー | `ANTHROPIC_API_KEY` | `true` | なし | `0`・`true`・`api_key` |
+| Amazon Bedrock | `none` | `false` | なし | `0`・`true`・`third_party` |
 
-- 拡張は `usage_report` がないとき、`served_by_anthropic: false` または `apiKeySource` が `none` 以外なら unsupported、`apiKeySource: "none"` かつ `served_by_anthropic: true` なら unauthenticated とする。どちらにも当たらなければ取得失敗とする。文章は読まない。
-- フィクスチャの init は判定に使う項目（`apiKeySource`・`served_by_anthropic`・`claude_code_version`・`model`）と識別子の項目（匿名化済み）だけを残した。
+- 拡張は `usage_report` がないときだけ `auth status` を実行する。未ログイン、API キー（キーのヘルパーを含む）、クラウドプロバイダーは終了コードと JSON の項目がそろった場合に判定する。サブスクリプションでログイン済みでも出力が欠けた場合や、認証状態を読み取れない場合は取得失敗としてバックオフする。
+- `auth status` の出力には設定ディレクトリやメールアドレスなども含まれる。判定には `loggedIn` と `authMethod` だけを使い、生の出力を保存・記録しない。
 - ログイン期限切れのトークン、サブスクリプション以外の OAuth ログイン（Console の請求など）の出力は確認していない。
 
 ### 採らなかった方法
@@ -220,7 +220,7 @@ claude -p /usage --output-format stream-json --verbose --no-session-persistence 
 - `claude -p /usage` は、VS Code 拡張のパネルを使う利用者にも対応できる取得元の候補。採用できれば `~/.claude/settings.json` の変更は不要になる。
 - 検証時は shell を介さず、ワークスペースの外を作業ディレクトリにして、`-p /usage --output-format stream-json --verbose --no-session-persistence --safe-mode` で起動した。
 - **定期実行の採用条件は、通常のプロンプトへのフォールバックを起動前に防げること。** 検証結果は Linux の Claude Code 2.1.346 で観測した挙動に限る。終了コードと result の `local_command: "usage"`、`num_turns: 0`、`total_cost_usd: 0` は実行後に確認できる項目であり、その実行で既に発生した利用枠の消費は防げない。フォールバックを防ぐ方法が確認できるまでは定期実行を採用しない。
-  - **AIUP-5 での判断:** 次の対策を合わせて定期実行を採用した。(1) 実行のたびに `claude --version` を読み、検証済みの 2.1.346 未満（または読めない）なら `/usage` を実行しない。(2) 実行後に result の 3 項目を確かめ、外れたとき（result がない・タイムアウトを含む）は自動更新を止める。(3) 止めた状態を拡張の globalState に保存し、どのウィンドウも自動実行の前にこれを読む。ウィンドウの再読み込みや VS Code の再起動のあとも、利用者が手動で更新するまで再開しない。再読み込みなどで実行を途中で止めて result を確かめられなかった場合も止める。これで、将来の CLI の変更でフォールバックが起きても、消費は手動更新 1 回あたり最大 1 回にとどまる。
+  - **AIUP-5 での判断:** 同じマシン上のウィンドウでロックを共有し、一度に 1 回だけ起動する。`claude --version` が正常終了して検証済みの 2.1.346 以上を確認できたら、先に未検証の印をディスクへ作ってから `/usage` を起動する。result の 3 項目を確認できたときに印を消す。タイムアウトや途中終了で印が残ったときは、VS Code を再起動しても自動で再試行しない。手動更新で再度検証する。
 - `usage_report.rate_limits.limits` を厳格に検証する。`kind` が `session` なら 5 時間枠、`weekly_all` なら週間枠。それ以外は別の枠として保持し、合算しない。形が合わなければ不明とし、文章の解析で補わない。
 - 定期実行の採用条件を満たした場合、定期更新の間隔は Codex と同じ考え方にし（既定 300 秒・最小 60 秒）、失敗したらバックオフする。
 - stream-json には `session_id`・`cwd`・メモリのパスなども入るので、生の出力をログに出さない。

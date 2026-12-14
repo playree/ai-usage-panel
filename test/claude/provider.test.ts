@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ProviderState, UsageSnapshot } from '../../src/model';
 import type { ExecutableResult } from '../../src/providers/executable';
-import { ClaudeProvider, USAGE_ARGS, type ClaudeChild, type SpawnClaude } from '../../src/providers/claude/provider';
+import { ClaudeProvider, USAGE_ARGS, type ClaudeChild, type ClaudeProviderOptions, type SpawnClaude } from '../../src/providers/claude/provider';
+import { ClaudeRunGuard } from '../../src/providers/claude/runGuard';
+import { RefreshScheduler } from '../../src/services/scheduler';
 
 const FAKE_CLAUDE = join(import.meta.dirname, 'fake-claude.mjs');
 const CLAUDE_PATH = '/opt/claude/bin/claude';
@@ -28,21 +30,23 @@ type Harness = {
   writes: UsageSnapshot[];
   logs: string[];
   states: ProviderState[];
-  halted: { value: boolean };
+  guard: ClaudeRunGuard;
   setMode(mode: string): void;
 };
 
 let root: string;
-let harness: Harness | undefined;
+const harnesses: Harness[] = [];
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'ai-usage-panel-claude-test-')));
 });
 
 afterEach(async () => {
-  await harness?.provider.dispose();
-  for (const child of harness?.children ?? []) if (isAlive(child.pid)) child.kill('SIGKILL');
-  harness = undefined;
+  await Promise.all(harnesses.map(({ provider }) => provider.dispose()));
+  for (const { children } of harnesses) {
+    for (const child of children) if (isAlive(child.pid)) child.kill('SIGKILL');
+  }
+  harnesses.length = 0;
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -53,10 +57,11 @@ function createHarness(
     findExecutable?: () => Promise<ExecutableResult>;
     spawn?: SpawnClaude;
     cached?: UsageSnapshot;
-    halted?: boolean;
+    overrideGuard?: Partial<ClaudeProviderOptions['runGuard']>;
     globalStorage?: string;
     workspaceFolders?: string[];
     usageTimeoutMs?: number;
+    versionTimeoutMs?: number;
   } = {},
 ): Harness {
   let mode = options.mode ?? 'ok';
@@ -65,7 +70,7 @@ function createHarness(
   const writes: UsageSnapshot[] = [];
   const logs: string[] = [];
   const states: ProviderState[] = [];
-  const halted = { value: options.halted ?? false };
+  const guard = new ClaudeRunGuard(join(root, 'state'));
   const fakeSpawn: SpawnClaude = (command, args, spawnOptions) => {
     spawns.push({ command, args, cwd: spawnOptions.cwd, shell: spawnOptions.shell });
     const child = spawn(process.execPath, [FAKE_CLAUDE, ...args], {
@@ -87,20 +92,22 @@ function createHarness(
       },
     },
     log: { info: (message) => logs.push(message), warn: (message) => logs.push(message) },
-    haltStore: {
-      get: () => halted.value,
-      set: async (value) => {
-        halted.value = value;
-      },
+    runGuard: {
+      withLock: guard.withLock.bind(guard),
+      isPending: guard.isPending.bind(guard),
+      markPending: guard.markPending.bind(guard),
+      clearPending: guard.clearPending.bind(guard),
+      ...options.overrideGuard,
     },
     spawn: options.spawn ?? fakeSpawn,
     usageTimeoutMs: options.usageTimeoutMs ?? 5000,
-    versionTimeoutMs: 5000,
+    versionTimeoutMs: options.versionTimeoutMs ?? 5000,
     killTimeoutMs: 200,
     maxOutputBytes: 128 * 1024,
   });
   provider.onDidChangeState((state) => states.push(state));
-  harness = { provider, children, spawns, writes, logs, states, halted, setMode: (next) => (mode = next) };
+  const harness = { provider, children, spawns, writes, logs, states, guard, setMode: (next: string) => (mode = next) };
+  harnesses.push(harness);
   return harness;
 }
 
@@ -115,7 +122,7 @@ async function waitFor(condition: () => boolean, timeoutMs = 3000): Promise<void
 /** Nothing of the raw output reaches the log, the cache or the state. */
 function expectNoSecrets(h: Harness): void {
   const text = JSON.stringify([h.logs, h.writes, h.states]);
-  expect(text).not.toMatch(/<session-id>|session_id|\/home\/user|secret-stderr|subscription|Current session|local-command/);
+  expect(text).not.toMatch(/<session-id>|session_id|\/home\/user|secret-stderr|subscription|Current session|local-command|secret-auth@example\.com/);
   expect(text).not.toContain(root);
 }
 
@@ -172,8 +179,7 @@ describe('ClaudeProvider', () => {
       autoRefreshStopped: true,
       snapshot: ok.snapshot,
     });
-    expect(h.halted.value).toBe(true);
-    expect(h.provider.autoRefreshStopped).toBe(true);
+    expect(await h.guard.isPending()).toBe(true);
     expect(h.logs.some((line) => line.includes('automatic refresh is stopped'))).toBe(true);
 
     // An automatic refresh does not run /usage again.
@@ -181,11 +187,11 @@ describe('ClaudeProvider', () => {
     const spawned = h.spawns.length;
     expect(await h.provider.refreshOutcome('auto')).toBe('halt');
     expect(h.spawns).toHaveLength(spawned);
-    expect(h.halted.value).toBe(true);
+    expect(await h.guard.isPending()).toBe(true);
 
     // The user's refresh resumes it when /usage is handled locally again.
     expect(await h.provider.refreshOutcome()).toBe('success');
-    expect(h.halted.value).toBe(false);
+    expect(await h.guard.isPending()).toBe(false);
     expect(h.provider.currentState.autoRefreshStopped).toBeUndefined();
     expectNoSecrets(h);
   });
@@ -218,12 +224,15 @@ describe('ClaudeProvider', () => {
     const h = createHarness({ mode });
     expect(await h.provider.refreshOutcome()).toBe('success');
     expect(h.provider.currentState).toMatchObject({ status, snapshot: null });
+    expect(h.spawns.map(({ args }) => args)).toEqual([['--version'], [...USAGE_ARGS], ['--safe-mode', 'auth', 'status']]);
     expect(h.writes).toEqual([]);
     expectNoSecrets(h);
   });
 
   it.each([
     ['noInit', 'no usage report'],
+    ['missingReport', 'no usage report'],
+    ['badAuth', 'no usage report'],
     ['isError', 'reported an error'],
     ['badLimits', 'unreadable usage report'],
   ])('fails with backoff (without stopping) for %s', async (mode, detail) => {
@@ -231,7 +240,7 @@ describe('ClaudeProvider', () => {
     expect(await h.provider.refreshOutcome()).toBe('failure');
     expect(h.provider.currentState).toMatchObject({ status: 'error', error: expect.stringContaining(detail) });
     expect(h.provider.currentState.autoRefreshStopped).toBeUndefined();
-    expect(h.halted.value).toBe(false);
+    expect(await h.guard.isPending()).toBe(false);
     expect(h.writes).toEqual([]);
   });
 
@@ -250,20 +259,66 @@ describe('ClaudeProvider', () => {
   });
 
   it('does not run automatically while another window has stopped the automatic refresh', async () => {
-    const h = createHarness({ halted: true });
+    const h = createHarness();
+    await h.guard.withLock(() => h.guard.markPending());
     expect(await h.provider.refreshOutcome('auto')).toBe('halt');
     expect(h.provider.currentState.autoRefreshStopped).toBe(true);
     expect(h.spawns).toEqual([]);
     expect(await h.provider.refreshOutcome('manual')).toBe('success');
-    expect(h.halted.value).toBe(false);
+    expect(await h.guard.isPending()).toBe(false);
   });
 
-  it('does not undo a stop saved by another window during an automatic read', async () => {
-    const h = createHarness();
-    const outcome = h.provider.refreshOutcome('auto');
-    h.halted.value = true;
-    expect(await outcome).toBe('success');
-    expect(h.halted.value).toBe(true);
+  it('waits for another window to finish and observes its stop before launching', async () => {
+    const first = createHarness({ mode: 'hang' });
+    const second = createHarness();
+    const firstOutcome = first.provider.refreshOutcome('auto');
+    await waitFor(() => first.children.length === 2);
+    expect(await second.guard.isPending()).toBe(true);
+
+    const secondOutcome = second.provider.refreshOutcome('auto');
+    await first.provider.restart();
+    expect(await firstOutcome).toBe('halt');
+    expect(await secondOutcome).toBe('halt');
+    expect(second.spawns).toEqual([]);
+  });
+
+  it('allows the next window to run after the previous result is verified', async () => {
+    const guard = new ClaudeRunGuard(join(root, 'state'));
+    let enterClear = (): void => undefined;
+    let releaseClear = (): void => undefined;
+    const clearing = new Promise<void>((resolve) => (enterClear = resolve));
+    const release = new Promise<void>((resolve) => (releaseClear = resolve));
+    const first = createHarness({
+      overrideGuard: {
+        clearPending: async () => {
+          enterClear();
+          await release;
+          await guard.clearPending();
+        },
+      },
+    });
+    const firstOutcome = first.provider.refreshOutcome('auto');
+    await clearing;
+    try {
+      expect(await guard.isPending()).toBe(true);
+      const second = createHarness();
+      const secondOutcome = second.provider.refreshOutcome('auto');
+      releaseClear();
+      expect(await firstOutcome).toBe('success');
+      expect(await secondOutcome).toBe('success');
+      expect(second.spawns.map(({ args }) => args)).toEqual([['--version'], [...USAGE_ARGS]]);
+      expect(await guard.isPending()).toBe(false);
+    } finally {
+      releaseClear();
+    }
+  });
+
+  it('does not start /usage if it cannot record the pending run', async () => {
+    const h = createHarness({
+      overrideGuard: { markPending: async () => { throw new Error('write failed'); } },
+    });
+    expect(await h.provider.refreshOutcome('auto')).toBe('failure');
+    expect(h.spawns.map(({ args }) => args)).toEqual([['--version']]);
   });
 
   it('does not run /usage with a version older than the verified one', async () => {
@@ -274,9 +329,18 @@ describe('ClaudeProvider', () => {
     expect(h.logs.some((line) => line.includes('2.1.345 is older than 2.1.346'))).toBe(true);
   });
 
-  it('does not run /usage when the version cannot be read', async () => {
-    const h = createHarness({ mode: 'badVersion' });
+  it.each(['badVersion', 'nonzeroVersion', 'hangVersion'])('does not run /usage when the version probe fails (%s)', async (mode) => {
+    const h = createHarness({ mode, versionTimeoutMs: 300 });
     expect(await h.provider.refreshOutcome()).toBe('failure');
+    expect(h.spawns.map(({ args }) => args)).toEqual([['--version']]);
+  });
+
+  it('keeps a saved stop when a manual refresh fails before /usage', async () => {
+    const h = createHarness({ mode: 'nonzeroVersion' });
+    await h.guard.withLock(() => h.guard.markPending());
+    expect(await h.provider.refreshOutcome('manual')).toBe('halt');
+    expect(await h.provider.refreshOutcome('auto')).toBe('halt');
+    expect(await h.guard.isPending()).toBe(true);
     expect(h.spawns.map(({ args }) => args)).toEqual([['--version']]);
   });
 
@@ -299,12 +363,22 @@ describe('ClaudeProvider', () => {
     expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured', snapshot: null });
   });
 
-  it('shows the cached snapshot and a stop saved before the window reloaded', async () => {
+  it('shows the cached snapshot and observes an unverified run after the host restarts', async () => {
     const cached: UsageSnapshot = { schemaVersion: 1, provider: 'claude', windows: [], observedAtMs: 1, sourceUpdatedAtMs: null };
-    const h = createHarness({ cached, halted: true });
-    expect(h.provider.autoRefreshStopped).toBe(true);
-    await h.provider.loadCached();
-    expect(h.provider.currentState).toMatchObject({ status: 'cached', snapshot: cached, autoRefreshStopped: true });
+    const first = createHarness({ mode: 'hang' });
+    const outcome = first.provider.refreshOutcome('auto');
+    await waitFor(() => first.children.length === 2);
+    expect(await first.guard.isPending()).toBe(true);
+    await first.provider.dispose();
+    expect(await outcome).toBe('halt');
+
+    const second = createHarness({ cached });
+    await second.provider.loadCached();
+    expect(second.provider.currentState).toMatchObject({ status: 'cached', snapshot: cached });
+    expect(second.provider.currentState.autoRefreshStopped).toBeUndefined();
+    expect(await second.provider.refreshOutcome('auto')).toBe('halt');
+    expect(second.spawns).toEqual([]);
+    expect(second.provider.currentState).toMatchObject({ status: 'cached', snapshot: cached, autoRefreshStopped: true });
   });
 
   it('shares a read that is running', async () => {
@@ -314,15 +388,22 @@ describe('ClaudeProvider', () => {
     expect(h.spawns).toHaveLength(2);
   });
 
-  it('drops a read overtaken by restart, leaves no process, and stops the automatic refresh when /usage had no result', async () => {
+  it('stops after an interrupted manual /usage and does not replay it on settings change', async () => {
     const h = createHarness({ mode: 'ignoreSigterm', usageTimeoutMs: 60_000 });
-    const outcome = h.provider.refreshOutcome();
-    await waitFor(() => h.children.length === 2);
-    await h.provider.restart();
-    expect(await outcome).toBe('interrupted');
-    expect(isAlive(h.children[1].pid)).toBe(false);
-    expect(h.halted.value).toBe(true);
-    expect(h.logs.some((line) => line.includes('stopped before it was confirmed'))).toBe(true);
+    const scheduler = new RefreshScheduler((trigger) => h.provider.refreshOutcome(trigger), 300_000);
+    try {
+      const manual = scheduler.refresh('manual');
+      await waitFor(() => h.children.length === 2);
+      await h.provider.restart();
+      await scheduler.refreshAgain();
+      await manual;
+      expect(isAlive(h.children[1].pid)).toBe(false);
+      expect(h.spawns.map(({ args }) => args)).toEqual([['--version'], [...USAGE_ARGS]]);
+      expect(await h.guard.isPending()).toBe(true);
+      expect(scheduler.isHalted).toBe(true);
+    } finally {
+      scheduler.dispose();
+    }
   });
 
   it('drops a read overtaken by restart before /usage without stopping the automatic refresh', async () => {
@@ -335,7 +416,7 @@ describe('ClaudeProvider', () => {
     await restarted;
     expect(await outcome).toBe('interrupted');
     expect(h.spawns).toEqual([]);
-    expect(h.halted.value).toBe(false);
+    expect(await h.guard.isPending()).toBe(false);
   });
 
   it('leaves no process after dispose', async () => {
@@ -344,8 +425,8 @@ describe('ClaudeProvider', () => {
     await waitFor(() => h.children.length === 2);
     await h.provider.dispose();
     expect(isAlive(h.children[1].pid)).toBe(false);
-    expect(await outcome).toBe('interrupted');
-    expect(h.halted.value).toBe(true);
+    expect(await outcome).toBe('halt');
+    expect(await h.guard.isPending()).toBe(true);
     expect(await h.provider.refreshOutcome()).toBe('interrupted');
   });
 });

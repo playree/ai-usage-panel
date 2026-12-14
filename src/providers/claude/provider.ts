@@ -1,9 +1,11 @@
 import { spawn as nodeSpawn, type ChildProcessByStdio, type SpawnOptions } from 'node:child_process';
 import type { Readable } from 'node:stream';
 import type { ProviderState, UsageSnapshot } from '../../model';
+import { errorCode } from '../../services/fileLock';
 import type { RefreshOutcome, RefreshTrigger } from '../../services/scheduler';
 import type { ExecutableResult } from '../executable';
 import { prepareWorkDirectory, type WorkDirectory } from '../workDirectory';
+import type { ClaudeRunGuard } from './runGuard';
 import {
   checkLocalCommand,
   classifyMissingReport,
@@ -19,12 +21,12 @@ import {
  * Reads the Claude subscription limits with the local `/usage` command of the Claude Code CLI:
  * `claude -p /usage --output-format stream-json --verbose --no-session-persistence --safe-mode`, started without a
  * shell (a shell such as Git Bash could turn `/usage` into a path, which would then be sent as a prompt) from a
- * directory outside the workspace. Each refresh starts one process and waits for it to end.
+ * directory outside the workspace. Each command runs in its own process.
  *
  * `/usage` is handled by the CLI itself and sends no prompt. Before it runs, `claude --version` must be a version where
- * this was verified; after it runs, the result must say so (`local_command: "usage"`, `num_turns: 0`,
- * `total_cost_usd: 0`). When it does not, the limits may have been used: the automatic refresh stops (also after the
- * window reloads) until the user refreshes on demand.
+ * this was verified. Each run is marked pending on disk before it starts and verified from the result
+ * (`local_command: "usage"`, `num_turns: 0`, `total_cost_usd: 0`). The pending marker stops automatic refreshes in
+ * all windows, including after a reload, until a manual run can be verified.
  *
  * The output holds the session ID, the working directory and paths: it is never saved or logged, only summarized.
  */
@@ -39,12 +41,6 @@ export type UsageCacheLike = {
   write(snapshot: UsageSnapshot): Promise<unknown>;
 };
 
-/** Where the stop of the automatic refresh is kept between windows and reloads (the extension's global state). */
-export type HaltStore = {
-  get(): boolean;
-  set(halted: boolean): PromiseLike<void>;
-};
-
 export type ClaudeChild = ChildProcessByStdio<null, Readable, Readable>;
 export type SpawnClaude = (command: string, args: string[], options: SpawnOptions) => ClaudeChild;
 
@@ -54,12 +50,12 @@ export type ClaudeProviderOptions = {
   findExecutable: () => Promise<ExecutableResult>;
   cache: UsageCacheLike;
   log: Logger;
-  haltStore: HaltStore;
+  runGuard: Pick<ClaudeRunGuard, 'withLock' | 'isPending' | 'markPending' | 'clearPending'>;
   spawn?: SpawnClaude;
   now?: () => number;
   /** How long `/usage` may run before it is stopped. */
   usageTimeoutMs?: number;
-  /** How long `--version` may run before it is stopped. */
+  /** How long a version or authentication check may run before it is stopped. */
   versionTimeoutMs?: number;
   /** How long a stopped process may take to exit after SIGTERM before it is killed. */
   killTimeoutMs?: number;
@@ -101,6 +97,9 @@ type RunningProcess = { stop: () => void; done: Promise<RunResult> };
 /** The refresh was overtaken by restart() or dispose(): its result is dropped. */
 class InterruptedError extends Error {}
 
+/** A refresh failure with a message safe to log. */
+class RefreshError extends Error {}
+
 /** The CLI cannot be used; the message is logged once. */
 class SetupError extends Error {
   constructor(
@@ -111,10 +110,9 @@ class SetupError extends Error {
   }
 }
 
-function errorCode(error: unknown): string | null {
-  return error !== null && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
-    ? error.code
-    : null;
+function spawnCode(error: unknown): string {
+  const code = errorCode(error);
+  return typeof code === 'string' ? code : 'unknown';
 }
 
 function isRunning(child: ClaudeChild): boolean {
@@ -151,28 +149,16 @@ export class ClaudeProvider {
     return this.state;
   }
 
-  /** Whether the automatic refresh was stopped, in this window or before it reloaded. */
-  get autoRefreshStopped(): boolean {
-    return this.options.haltStore.get();
-  }
-
   onDidChangeState(listener: (state: ProviderState) => void): { dispose(): void } {
     this.listeners.add(listener);
     return { dispose: () => this.listeners.delete(listener) };
   }
 
-  /** Shows the saved snapshot (as cached) until the first refresh ends, and whether the automatic refresh is stopped. */
+  /** Shows the saved snapshot (as cached) until the first refresh ends. */
   async loadCached(): Promise<void> {
     const snapshot = await this.options.cache.read('claude');
     if (this.disposed || this.state.status !== 'unknown' || this.state.snapshot !== null) return;
-    const stopped = this.autoRefreshStopped;
-    if (snapshot === null && !stopped) return;
-    this.setState({
-      status: snapshot === null ? 'unknown' : 'cached',
-      snapshot,
-      lastAttemptAtMs: null,
-      ...(stopped ? { autoRefreshStopped: true } : {}),
-    });
+    if (snapshot !== null) this.setState({ status: 'cached', snapshot, lastAttemptAtMs: null });
   }
 
   /** Reads the limits now. Never throws. */
@@ -191,7 +177,7 @@ export class ClaudeProvider {
     return state.status === 'error' ? 'failure' : 'success';
   }
 
-  /** Stops a running read (for example, after the executable setting changed). It ends without a result. */
+  /** Stops a running read after a setting changed. An unverified /usage still halts automatic refresh. */
   restart(): Promise<void> {
     this.generation++;
     this.loggedWarnings.clear();
@@ -199,10 +185,11 @@ export class ClaudeProvider {
   }
 
   /** Stops a running read and drops the listeners. Resolves when the processes have exited (or were killed). */
-  dispose(): Promise<void> {
+  async dispose(): Promise<void> {
     this.disposed = true;
     this.listeners.clear();
-    return this.stopProcesses();
+    await this.stopProcesses();
+    await this.inFlight;
   }
 
   private attempt(trigger: RefreshTrigger): Promise<ProviderState | null> {
@@ -214,54 +201,120 @@ export class ClaudeProvider {
     return this.inFlight;
   }
 
-  /** One read. Null when it was overtaken by restart() or dispose(). */
+  /** One read. Null when interrupted without a safety failure. */
   private async read(trigger: RefreshTrigger): Promise<ProviderState | null> {
-    // Read before each automatic run: another window may have stopped it.
-    if (trigger === 'auto' && this.options.haltStore.get()) {
-      this.warnOnce('Claude: the automatic refresh is stopped until you refresh manually');
-      return this.setState({ ...this.state, autoRefreshStopped: true });
-    }
     const attemptAtMs = this.now();
     const generation = this.generation;
     const overtaken = (): boolean => generation !== this.generation || this.disposed;
-    const settle = (state: ProviderState): ProviderState => this.settle(state, trigger);
-    const failed = (detail: string): ProviderState => this.failed(attemptAtMs, detail, trigger);
-    let workDirectory: WorkDirectory | null = null;
+    const guard = this.options.runGuard;
+    let stopped = this.state.autoRefreshStopped === true;
+    let usageStarted = false;
+    const settle = (state: ProviderState): ProviderState =>
+      this.setState(stopped ? { ...state, autoRefreshStopped: true } : state);
+    const failed = (detail: string): ProviderState => {
+      this.options.log.warn(`Claude: refresh failed: ${detail}`);
+      return settle({ status: 'error', snapshot: this.state.snapshot, lastAttemptAtMs: attemptAtMs, error: detail });
+    };
+    let workDirectory: WorkDirectory | undefined;
     try {
-      const executable = await this.findExecutable();
-      if (overtaken()) throw new InterruptedError();
-      workDirectory = await prepareWorkDirectory(this.options.globalStorage, this.options.workspaceFolders());
-      if (workDirectory === null) throw new SetupError('notConfigured', 'no working directory outside the workspace');
-      if (overtaken()) throw new InterruptedError();
+      const read = await guard.withLock(async () => {
+        const wasStopped = await guard.isPending();
+        stopped = wasStopped;
+        if (overtaken()) throw new InterruptedError();
+        if (trigger === 'auto' && stopped) return null;
+        const executable = await this.findExecutable();
+        if (overtaken()) throw new InterruptedError();
+        const directory = await prepareWorkDirectory(this.options.globalStorage, this.options.workspaceFolders());
+        if (directory === null) throw new SetupError('notConfigured', 'no working directory outside the workspace');
+        workDirectory = directory;
+        if (overtaken()) throw new InterruptedError();
+        await this.verifyVersion(executable, directory.path);
+        if (overtaken()) throw new InterruptedError();
 
-      const version = await this.run(executable, ['--version'], workDirectory.path, this.versionTimeoutMs);
-      if (overtaken()) throw new InterruptedError();
-      this.checkSpawned(version);
-      const parsed = parseClaudeVersion(version.stdout);
-      if (parsed === null) return failed('could not read the version of the Claude Code CLI');
-      if (!isVerifiedVersion(parsed)) {
-        throw new SetupError(
-          'unsupported',
-          `Claude Code CLI ${parsed.join('.')} is older than ${VERIFIED_VERSION}, the oldest version known to read the usage without using it`,
+        await guard.markPending();
+        stopped = true;
+        if (overtaken()) {
+          if (!wasStopped) await guard.clearPending();
+          stopped = wasStopped;
+          throw new InterruptedError();
+        }
+        usageStarted = true;
+        const usage = await this.run(executable, [...USAGE_ARGS], directory.path, this.usageTimeoutMs);
+        const stream = parseUsageStream(usage.stdout);
+        const check = checkLocalCommand(stream.result);
+        const exit = usage.timedOut ? 'timed out' : usage.overflowed ? 'too much output' : (usage.signal ?? `code ${usage.code}`);
+        const didNotFinish = usage.timedOut || usage.overflowed || (usage.code === null && usage.signal === null);
+        const unverified = !check.ok ? check.reason : didNotFinish ? 'the process did not finish' : null;
+        if (unverified === null || (usage.spawnErrorCode !== null && !wasStopped)) {
+          await guard.clearPending();
+          stopped = false;
+        }
+        return { usage, stream, unverified, exit, executable, directory };
+      });
+      if (read === null) {
+        this.warnOnce('Claude: the automatic refresh is stopped until you refresh manually');
+        return settle(this.state);
+      }
+      const { usage, stream, unverified, exit, executable, directory } = read;
+      this.checkSpawned(usage);
+      if (usage.stderrLines > 0 || stream.unreadableLines > 0) {
+        this.options.log.info(
+          `Claude: /usage exited (${exit}) with ${stream.unreadableLines} unreadable lines and ${usage.stderrLines} lines on stderr`,
         );
       }
-
-      const usage = await this.run(executable, [...USAGE_ARGS], workDirectory.path, this.usageTimeoutMs);
-      if (overtaken()) {
-        this.checkInterrupted(usage);
-        throw new InterruptedError();
+      if (unverified !== null) {
+        return failed(`/usage was not confirmed to be handled locally (${unverified}; exit: ${exit}). `
+          + 'The automatic refresh is stopped until you refresh manually');
       }
-      this.checkSpawned(usage);
-      return this.evaluate(usage, attemptAtMs, settle, failed);
+      if (overtaken()) return null;
+      if (stream.result?.is_error === true) return failed(`/usage reported an error (${exit})`);
+      if (stream.usageReport === undefined) {
+        const auth = await this.run(executable, ['--safe-mode', 'auth', 'status'], directory.path, this.versionTimeoutMs);
+        if (overtaken()) return null;
+        if (auth.spawnErrorCode !== null || auth.signal !== null || auth.timedOut || auth.overflowed) {
+          return failed('could not read the Claude Code authentication status');
+        }
+        const reason = classifyMissingReport(auth.stdout, auth.code);
+        if (reason === 'unknown') return failed('no usage report');
+        return settle({ status: reason, snapshot: null, lastAttemptAtMs: attemptAtMs });
+      }
+      const windows = parseRateLimits(stream.usageReport);
+      if (windows === null) return failed('unreadable usage report');
+      const snapshot = toSnapshot(windows, this.now());
+      // An empty report is shown as unknown and leaves the prior values in the cache.
+      if (windows.length > 0) {
+        this.options.cache.write(snapshot).catch(() => this.options.log.warn('Claude: could not save the cache'));
+      }
+      this.loggedWarnings.clear();
+      return settle({ status: windows.length === 0 ? 'unknown' : 'ok', snapshot, lastAttemptAtMs: attemptAtMs });
     } catch (error) {
-      if (error instanceof InterruptedError || overtaken()) return null;
+      if (error instanceof InterruptedError || overtaken()) {
+        if (usageStarted && stopped) return failed('could not verify /usage before the refresh was interrupted');
+        return null;
+      }
       if (error instanceof SetupError) {
         this.warnOnce(`Claude: ${error.detail}`);
         return settle({ status: error.status, snapshot: null, lastAttemptAtMs: attemptAtMs });
       }
-      return failed(errorCode(error) ?? 'unexpected error');
+      const code = errorCode(error);
+      return failed(error instanceof RefreshError ? error.message : (typeof code === 'string' ? code : 'unexpected error'));
     } finally {
-      if (workDirectory !== null) await this.cleanupWorkDirectory(workDirectory);
+      if (workDirectory !== undefined) await this.cleanupWorkDirectory(workDirectory);
+    }
+  }
+
+  private async verifyVersion(executable: string, cwd: string): Promise<void> {
+    const version = await this.run(executable, ['--version'], cwd, this.versionTimeoutMs);
+    this.checkSpawned(version);
+    const parsed = version.code === 0 && !version.timedOut && !version.overflowed
+      ? parseClaudeVersion(version.stdout)
+      : null;
+    if (parsed === null) throw new RefreshError('could not read the version of the Claude Code CLI');
+    if (!isVerifiedVersion(parsed)) {
+      throw new SetupError(
+        'unsupported',
+        `Claude Code CLI ${parsed.join('.')} is older than ${VERIFIED_VERSION}, the oldest version known to read the usage without using it`,
+      );
     }
   }
 
@@ -293,94 +346,7 @@ export class ClaudeProvider {
     if (NOT_RUNNABLE_CODES.has(run.spawnErrorCode)) {
       throw new SetupError('notConfigured', `the Claude Code CLI could not be started (${run.spawnErrorCode})`);
     }
-    throw Object.assign(new Error('spawn failed'), { code: `spawn failed (${run.spawnErrorCode})` });
-  }
-
-  /**
-   * A /usage run that restart() or dispose() stopped is dropped, but if it was not confirmed to be handled locally, the
-   * automatic refresh stops all the same: it may have used the limits.
-   */
-  private checkInterrupted(run: RunResult): void {
-    if (run.spawnErrorCode !== null) return;
-    const check = checkLocalCommand(parseUsageStream(run.stdout).result);
-    if (check.ok) return;
-    this.options.log.warn(
-      `Claude: /usage was stopped before it was confirmed to be handled locally (${check.reason}). The automatic refresh is stopped until you refresh manually.`,
-    );
-    this.saveHalt(true);
-  }
-
-  private evaluate(
-    run: RunResult,
-    attemptAtMs: number,
-    settle: (state: ProviderState) => ProviderState,
-    failed: (detail: string) => ProviderState,
-  ): ProviderState {
-    const stream = parseUsageStream(run.stdout);
-    const exit = run.timedOut ? 'timed out' : run.overflowed ? 'too much output' : (run.signal ?? `code ${run.code}`);
-    if (run.stderrLines > 0 || stream.unreadableLines > 0) {
-      this.options.log.info(
-        `Claude: /usage exited (${exit}) with ${stream.unreadableLines} unreadable lines and ${run.stderrLines} lines on stderr`,
-      );
-    }
-
-    const check = checkLocalCommand(stream.result);
-    if (!check.ok) {
-      this.options.log.warn(
-        `Claude: /usage was not confirmed to be handled locally (${check.reason}; exit: ${exit}). It may have used the limits: the automatic refresh is stopped until you refresh manually.`,
-      );
-      return settle({
-        status: 'error',
-        snapshot: this.state.snapshot,
-        lastAttemptAtMs: attemptAtMs,
-        error: `not confirmed to be handled locally (${check.reason})`,
-        autoRefreshStopped: true,
-      });
-    }
-
-    if (stream.result?.is_error === true) return failed(`/usage reported an error (${exit})`);
-    if (stream.usageReport === undefined) {
-      const reason = classifyMissingReport(stream.init);
-      if (reason === 'unknown') return failed('no usage report');
-      return settle({ status: reason, snapshot: null, lastAttemptAtMs: attemptAtMs });
-    }
-    const windows = parseRateLimits(stream.usageReport);
-    if (windows === null) return failed('unreadable usage report');
-
-    const snapshot = toSnapshot(windows, this.now());
-    // A report without windows is shown as unknown, but does not replace the last values saved.
-    if (windows.length > 0) {
-      this.options.cache.write(snapshot).catch((error: unknown) => {
-        this.options.log.warn(`Claude: could not save the cache (${errorCode(error) ?? 'unknown error'})`);
-      });
-    }
-    this.loggedWarnings.clear();
-    return settle({ status: windows.length === 0 ? 'unknown' : 'ok', snapshot, lastAttemptAtMs: attemptAtMs });
-  }
-
-  private failed(attemptAtMs: number, detail: string, trigger: RefreshTrigger): ProviderState {
-    this.options.log.warn(`Claude: refresh failed: ${detail}`);
-    return this.settle(
-      { status: 'error', snapshot: this.state.snapshot, lastAttemptAtMs: attemptAtMs, error: detail },
-      trigger,
-    );
-  }
-
-  /**
-   * Shows the state and keeps whether the automatic refresh is stopped. Only a manual refresh resumes it: an automatic
-   * one in another window that began before the stop must not undo it.
-   */
-  private settle(state: ProviderState, trigger: RefreshTrigger): ProviderState {
-    if (state.autoRefreshStopped === true) this.saveHalt(true);
-    else if (trigger === 'manual') this.saveHalt(false);
-    return this.setState(state);
-  }
-
-  private saveHalt(halted: boolean): void {
-    if (this.options.haltStore.get() === halted) return;
-    void Promise.resolve(this.options.haltStore.set(halted)).then(undefined, () => {
-      this.options.log.warn('Claude: could not save whether the automatic refresh is stopped');
-    });
+    throw new RefreshError(`spawn failed (${run.spawnErrorCode})`);
   }
 
   private setState(state: ProviderState): ProviderState {
@@ -414,7 +380,7 @@ export class ClaudeProvider {
         stderrLines: 0,
         code: null,
         signal: null,
-        spawnErrorCode: errorCode(error) ?? 'unknown',
+        spawnErrorCode: spawnCode(error),
         timedOut: false,
         overflowed: false,
       });
@@ -487,7 +453,7 @@ export class ClaudeProvider {
       child.on('error', (error) => {
         // An error after the start (such as a failed kill) is not a spawn failure.
         if (child.pid !== undefined) return;
-        spawnErrorCode = errorCode(error) ?? 'unknown';
+        spawnErrorCode = spawnCode(error);
         finish(null, null);
       });
       child.on('close', (code, signal) => finish(code, signal));

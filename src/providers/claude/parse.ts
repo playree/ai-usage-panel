@@ -3,8 +3,8 @@ import { isRecord, parseJson, toBucketId, toEpochMsFromIso, toPercent } from '..
 
 /*
  * Reads the output of `claude -p /usage --output-format stream-json --verbose` (one JSON value per line). Only the
- * structured values are read: `usage_report.rate_limits.limits` of the assistant message, a few members of the
- * `system:init` line and of the result. The text of `/usage` is never parsed, and the session ID, the working directory,
+ * structured values are read: `usage_report.rate_limits.limits` of the assistant message and fields of the result.
+ * The text of `/usage` is never parsed, and the session ID, the working directory,
  * the paths and the other members are never copied.
  */
 
@@ -21,8 +21,6 @@ const MAIN_KINDS: Readonly<Record<string, { kind: 'fiveHour' | 'weekly'; duratio
 
 /** The parts of the output this extension reads. */
 export type UsageStream = {
-  /** The `system:init` line, if any. */
-  init: Record<string, unknown> | null;
   /** `usage_report` of the first assistant message that has one, or undefined. */
   usageReport: unknown;
   /** The `result` line, if any. */
@@ -32,7 +30,7 @@ export type UsageStream = {
 };
 
 export function parseUsageStream(stdout: string): UsageStream {
-  const stream: UsageStream = { init: null, usageReport: undefined, result: null, unreadableLines: 0 };
+  const stream: UsageStream = { usageReport: undefined, result: null, unreadableLines: 0 };
   for (const line of stdout.split('\n')) {
     if (line.trim() === '') continue;
     const message = parseJson(line);
@@ -40,8 +38,7 @@ export function parseUsageStream(stdout: string): UsageStream {
       stream.unreadableLines++;
       continue;
     }
-    if (message.type === 'system' && message.subtype === 'init') stream.init ??= message;
-    else if (message.type === 'assistant' && stream.usageReport === undefined && message.usage_report !== undefined) {
+    if (message.type === 'assistant' && stream.usageReport === undefined && message.usage_report !== undefined) {
       stream.usageReport = message.usage_report;
     } else if (message.type === 'result') stream.result ??= message;
   }
@@ -97,20 +94,19 @@ export function parseRateLimits(usageReport: unknown): UsageWindow[] | null {
   return [...windows.filter((window) => window.bucket === null), ...windows.filter((window) => window.bucket !== null)];
 }
 
-/**
- * Why there is no usage report, from the `system:init` line:
- * - `unauthenticated`: not signed in (no API key and served by Anthropic).
- * - `unsupported`: an API key, or a cloud provider such as Amazon Bedrock, which has no subscription limits.
- * - `unknown`: the line is missing or cannot be read.
- */
-export type MissingReportReason = 'unauthenticated' | 'unsupported' | 'unknown';
-
-export function classifyMissingReport(init: Record<string, unknown> | null): MissingReportReason {
-  if (init === null) return 'unknown';
-  const { apiKeySource, served_by_anthropic: servedByAnthropic } = init;
-  if (servedByAnthropic === false) return 'unsupported';
-  if (typeof apiKeySource === 'string' && apiKeySource !== 'none') return 'unsupported';
-  if (apiKeySource === 'none' && servedByAnthropic === true) return 'unauthenticated';
+/** Reads the outcome of `claude auth status` without retaining fields such as the email or config directory. */
+export function classifyMissingReport(stdout: string, exitCode: number | null): 'unauthenticated' | 'unsupported' | 'unknown' {
+  const auth = parseJson(stdout);
+  if (!isRecord(auth)) return 'unknown';
+  if (exitCode === 1 && auth.loggedIn === false && auth.authMethod === 'none') return 'unauthenticated';
+  if (exitCode === 0 && auth.loggedIn === true) {
+    switch (auth.authMethod) {
+      case 'api_key':
+      case 'api_key_helper':
+      case 'third_party':
+        return 'unsupported';
+    }
+  }
   return 'unknown';
 }
 
@@ -119,12 +115,11 @@ export function toSnapshot(windows: UsageWindow[], observedAtMs: number): UsageS
 }
 
 /**
- * The version printed by `claude --version` (such as `2.1.346 (Claude Code)`), or null: the first line that starts with
- * one, so that a notice printed before it does not hide it.
+ * The version printed by `claude --version` (such as `2.1.346 (Claude Code)`), ignoring notices on separate lines.
  */
 export function parseClaudeVersion(stdout: string): [number, number, number] | null {
   for (const line of stdout.split('\n')) {
-    const match = /^(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?=\s|$)/.exec(line.trim());
+    const match = /^(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?: \(Claude Code\))?$/.exec(line.trim());
     if (match !== null) return [Number(match[1]), Number(match[2]), Number(match[3])];
   }
   return null;

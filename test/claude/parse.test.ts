@@ -27,9 +27,8 @@ function report(limits: unknown): unknown {
 }
 
 describe('parseUsageStream', () => {
-  it('reads the init line, the usage report and the result of /usage', () => {
+  it('reads the usage report and the result of /usage', () => {
     const stream = parseUsageStream(read('usage.stream.jsonl'));
-    expect(stream.init).toMatchObject({ apiKeySource: 'none', served_by_anthropic: true });
     expect(stream.result).toMatchObject({ local_command: 'usage', num_turns: 0, total_cost_usd: 0 });
     expect(stream.unreadableLines).toBe(0);
     expect(parseRateLimits(stream.usageReport)).toEqual([
@@ -78,7 +77,7 @@ describe('parseUsageStream', () => {
   });
 
   it('is empty for no output', () => {
-    expect(parseUsageStream('')).toEqual({ init: null, usageReport: undefined, result: null, unreadableLines: 0 });
+    expect(parseUsageStream('')).toEqual({ usageReport: undefined, result: null, unreadableLines: 0 });
   });
 });
 
@@ -179,21 +178,21 @@ describe('checkLocalCommand', () => {
 });
 
 describe('classifyMissingReport', () => {
-  const init = (name: string): Record<string, unknown> | null => parseUsageStream(read(name)).init;
-
-  it('reads the captured sign-ins', () => {
-    expect(classifyMissingReport(init('usage.unauthenticated.stream.jsonl'))).toBe('unauthenticated');
-    expect(classifyMissingReport(init('usage.api-key.stream.jsonl'))).toBe('unsupported');
-    expect(classifyMissingReport(init('usage.bedrock.stream.jsonl'))).toBe('unsupported');
+  it.each([
+    [false, 'none', 1, 'unauthenticated'],
+    [true, 'api_key', 0, 'unsupported'],
+    [true, 'api_key_helper', 0, 'unsupported'],
+    [true, 'third_party', 0, 'unsupported'],
+    [true, 'claude.ai', 0, 'unknown'],
+    [false, 'none', 0, 'unknown'],
+    [true, 'api_key', 1, 'unknown'],
+    [null, 'none', 1, 'unknown'],
+  ])('reads loggedIn=%j with method %s and exit code %s as %s', (loggedIn, authMethod, code, expected) => {
+    expect(classifyMissingReport(JSON.stringify({ loggedIn, authMethod }), code)).toBe(expected);
   });
 
-  it.each([
-    ['no init line', null],
-    ['no apiKeySource', { served_by_anthropic: true }],
-    ['no served_by_anthropic', { apiKeySource: 'none' }],
-    ['an apiKeySource that is not a string', { apiKeySource: 1, served_by_anthropic: true }],
-  ])('is unknown for %s', (_name, value) => {
-    expect(classifyMissingReport(value)).toBe('unknown');
+  it('does not infer authentication from malformed output', () => {
+    expect(classifyMissingReport('signed out', 1)).toBe('unknown');
   });
 });
 
@@ -215,6 +214,7 @@ describe('versions', () => {
     ['  2.1.400\n', [2, 1, 400]],
     ['10.0.0', [10, 0, 0]],
     ['Update available!\n2.1.400 (Claude Code)\n', [2, 1, 400]],
+    ['2.1.400 is available!\n2.1.345 (Claude Code)\n', [2, 1, 345]],
   ] as const)('reads %j', (text, version) => {
     expect(parseClaudeVersion(text)).toEqual(version);
   });

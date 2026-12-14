@@ -9,7 +9,7 @@ A VS Code extension that shows the remaining usage limits of Claude Code and Cod
 ## How it gets the usage
 
 - **Claude Code:** from the structured output of `/usage` of the Claude Code CLI, which the extension runs in the background as `claude -p /usage --output-format stream-json --verbose --no-session-persistence --safe-mode`, with the sign-in you already have. `/usage` is handled by the CLI itself and sends no prompt. The extension runs it without a shell, from a folder outside your workspace, and leaves no session behind. It works whether you use Claude Code in a terminal or in the panel of the Claude Code extension, but it needs the `claude` command (version 2.1.346 or later) on PATH or in `aiUsagePanel.claude.executablePath`. Only a Claude subscription has these limits: signed out, or with an API key or a cloud provider, the extension shows that instead.
-  - After each run, the extension checks that `/usage` was handled locally (no turn and no cost). If it was not, the limits may have been used: the extension stops refreshing Claude on its own, in every window and also after VS Code restarts, until you run **AI Usage Panel: Refresh Usage**.
+  - The extension runs one usage check at a time on the same machine. After each run, it checks that `/usage` was handled locally (no turn and no cost). If it cannot confirm this, it pauses automatic Claude refreshes across windows and after VS Code restarts. Run **AI Usage Panel: Refresh Usage** to verify it again and resume.
   - On Windows, only `claude.exe` is supported for now (not a script shim such as `claude.cmd`).
 - **Codex:** from `codex app-server`, the local JSON-RPC server of the Codex CLI, with the sign-in you already have. The extension starts it in the background and keeps it running while VS Code is open. Only a ChatGPT sign-in has these limits: signed out, or signed in with an API key, the extension shows that instead. On Windows, only `codex.exe` is supported for now (not the npm shim `codex.cmd`).
 
@@ -25,7 +25,7 @@ The extension sends no prompts to the AI and uses no unofficial APIs, cookies or
 
 ## Commands
 
-- **AI Usage Panel: Refresh Usage** (`aiUsagePanel.refresh`): reads the usage limits now. It also resumes the automatic refresh of Claude after it was stopped.
+- **AI Usage Panel: Refresh Usage** (`aiUsagePanel.refresh`): reads the usage limits now. It also resumes automatic Claude refreshes once it verifies that the command ran locally.
 
 ## License
 
