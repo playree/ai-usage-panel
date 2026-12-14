@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ProviderState, UsageSnapshot } from '../../src/model';
-import type { ExecutableResult } from '../../src/providers/codex/executable';
+import type { ExecutableResult } from '../../src/providers/executable';
 import { CodexProvider, type SpawnAppServer } from '../../src/providers/codex/provider';
 
 const FAKE_APP_SERVER = join(import.meta.dirname, 'fake-app-server.mjs');

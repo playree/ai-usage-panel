@@ -1,6 +1,7 @@
 /*
  * Runs a refresh at start, then at a fixed interval, and on demand. After a failure the next refresh waits longer each
- * time (exponential backoff, up to 30 minutes); a success goes back to the interval. Timers are injected for tests.
+ * time (exponential backoff, up to 30 minutes); a success goes back to the interval. A refresh that must not be repeated
+ * on its own halts the timer until the next refresh on demand. Timers are injected for tests.
  */
 
 const SECOND_MS = 1000;
@@ -22,8 +23,15 @@ export function nextDelayMs(intervalMs: number, consecutiveFailures: number): nu
   return Math.min(MAX_BACKOFF_MS, FIRST_BACKOFF_MS * 2 ** Math.min(consecutiveFailures - 1, 30));
 }
 
-/** `interrupted`: the refresh was dropped (for example, a setting changed under it): the failure count stays. */
-export type RefreshOutcome = 'success' | 'failure' | 'interrupted';
+/**
+ * - `interrupted`: the refresh was dropped (for example, a setting changed under it): the failure count stays.
+ * - `halt`: a failure after which nothing is refreshed until a manual refresh (for example, when reading the Claude
+ *   limits may have used them).
+ */
+export type RefreshOutcome = 'success' | 'failure' | 'interrupted' | 'halt';
+
+/** `manual`: the user asked for the refresh. `auto`: at start, by the timer, or after a setting changed. */
+export type RefreshTrigger = 'auto' | 'manual';
 
 export type SchedulerTimers = {
   setTimeout: (callback: () => void, ms: number) => unknown;
@@ -39,10 +47,13 @@ export class RefreshScheduler {
   private timer: unknown = undefined;
   private running: Promise<void> | null = null;
   private failures = 0;
+  private halted = false;
+  /** A manual refresh that has not run yet: it shared an automatic one that did not read, or it was interrupted. */
+  private manualPending = false;
   private disposed = false;
 
   constructor(
-    private readonly run: () => Promise<RefreshOutcome>,
+    private readonly run: (trigger: RefreshTrigger) => Promise<RefreshOutcome>,
     private intervalMs: number,
     private readonly timers: SchedulerTimers = defaultTimers,
   ) {}
@@ -51,22 +62,35 @@ export class RefreshScheduler {
     return this.failures;
   }
 
+  /** Whether the timer is halted until the next manual refresh. */
+  get isHalted(): boolean {
+    return this.halted;
+  }
+
   /**
-   * Refreshes now, unless a refresh is already running: then it resolves when that one ends. The next refresh is
-   * scheduled from the end of this one.
+   * Refreshes now, unless a refresh is already running: then it resolves when that one ends (a manual refresh runs
+   * after it if that one was halted or interrupted). The next refresh is scheduled from the end of this one.
    */
-  refresh(): Promise<void> {
+  refresh(trigger: RefreshTrigger = 'auto'): Promise<void> {
     if (this.disposed) return Promise.resolve();
-    if (this.running !== null) return this.running;
+    if (trigger === 'manual') this.manualPending = true;
+    if (this.running !== null) {
+      return trigger === 'auto' ? this.running : this.running.then(() => this.refreshIfManualPending());
+    }
     this.clearTimer();
-    this.running = this.runOnce().finally(() => {
+    const runTrigger: RefreshTrigger = this.manualPending ? 'manual' : 'auto';
+    this.manualPending = false;
+    this.running = this.runOnce(runTrigger).finally(() => {
       this.running = null;
-      if (!this.disposed) this.schedule(nextDelayMs(this.intervalMs, this.failures));
+      if (!this.disposed && !this.halted) this.schedule(nextDelayMs(this.intervalMs, this.failures));
     });
     return this.running;
   }
 
-  /** Refreshes once the refresh that is running (if any) has ended, for example after a setting changed. */
+  /**
+   * Refreshes once the refresh that is running (if any) has ended, for example after a setting changed. It is manual if
+   * a manual refresh is still pending.
+   */
   async refreshAgain(): Promise<void> {
     await this.running;
     await this.refresh();
@@ -75,7 +99,7 @@ export class RefreshScheduler {
   /** Changes the interval. A refresh that is waiting is rescheduled from now, unless it is waiting after a failure. */
   setIntervalMs(intervalMs: number): void {
     this.intervalMs = intervalMs;
-    if (!this.disposed && this.running === null && this.failures === 0) this.schedule(intervalMs);
+    if (!this.disposed && !this.halted && this.running === null && this.failures === 0) this.schedule(intervalMs);
   }
 
   /** Stops the timer. A refresh that is running ends without scheduling another one. */
@@ -84,15 +108,24 @@ export class RefreshScheduler {
     this.clearTimer();
   }
 
-  private async runOnce(): Promise<void> {
+  private refreshIfManualPending(): Promise<void> | undefined {
+    return this.manualPending ? this.refresh('manual') : undefined;
+  }
+
+  private async runOnce(trigger: RefreshTrigger): Promise<void> {
     let outcome: RefreshOutcome;
     try {
-      outcome = await this.run();
+      outcome = await this.run(trigger);
     } catch {
       outcome = 'failure';
     }
     if (outcome === 'success') this.failures = 0;
-    else if (outcome === 'failure') this.failures++;
+    else if (outcome === 'failure' || outcome === 'halt') this.failures++;
+    if (outcome === 'halt') this.halted = true;
+    else if (outcome !== 'interrupted') this.halted = false;
+    // A read (even an automatic one) answers a manual refresh asked for while it ran; an interrupted manual one runs again.
+    if (outcome === 'success' || outcome === 'failure') this.manualPending = false;
+    else if (outcome === 'interrupted' && trigger === 'manual') this.manualPending = true;
   }
 
   private schedule(delayMs: number): void {

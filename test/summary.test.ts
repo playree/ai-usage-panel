@@ -41,6 +41,17 @@ describe('summarizeState', () => {
       'error [initialize: timeout]: 5-hour 98% left (resets in 2h 0m)',
     );
   });
+
+  it('says when the automatic refresh is stopped', () => {
+    expect(
+      summarizeState(state([window({})], { status: 'error', error: 'no result', autoRefreshStopped: true }), NOW),
+    ).toBe('error [no result] (automatic refresh stopped): 5-hour 98% left (resets in 2h 0m)');
+  });
+
+  it('names a window of its own bucket without a known length by the bucket', () => {
+    const other = window({ kind: 'other', bucket: { id: 'weekly_opus', name: null }, durationMinutes: null });
+    expect(summarizeState(state([other]), NOW)).toBe('ok: weekly_opus other 98% left (resets in 2h 0m)');
+  });
 });
 
 describe('stateKey', () => {
@@ -55,6 +66,8 @@ describe('stateKey', () => {
     expect(stateKey(a)).not.toBe(stateKey(state([window({ usedPercent: 3 })])));
     expect(stateKey(a)).not.toBe(stateKey(state([window({ resetsAtMs: NOW + 3 * HOUR })])));
     expect(stateKey(a)).not.toBe(stateKey({ ...a, status: 'error', error: 'x' }));
+    const failed = state([window({})], { status: 'error', error: 'x' });
+    expect(stateKey(failed)).not.toBe(stateKey({ ...failed, autoRefreshStopped: true }));
   });
 
   it('changes with the shown duration and bucket name', () => {

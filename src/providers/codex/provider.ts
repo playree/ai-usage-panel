@@ -1,10 +1,10 @@
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from 'node:child_process';
 import type { ProviderState, UsageSnapshot } from '../../model';
 import type { RefreshOutcome } from '../../services/scheduler';
-import type { ExecutableResult } from './executable';
+import type { ExecutableResult } from '../executable';
 import { mergeRateLimitsUpdate, parseAccount, parseRateLimits, toSnapshot, type CodexLimits } from './parse';
 import { JsonRpcClient, RpcRequestError, type RpcNotification } from './rpc';
-import { prepareWorkDirectory, type WorkDirectory } from './workDirectory';
+import { prepareWorkDirectory, type WorkDirectory } from '../workDirectory';
 
 /*
  * Reads the Codex rate limits from `codex app-server`, the local JSON-RPC server of the Codex CLI, started as a child
