@@ -10,7 +10,7 @@ function listJson(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) return listJson(path);
-    return entry.name.endsWith('.json') ? [path] : [];
+    return /\.jsonl?$/.test(entry.name) ? [path] : [];
   });
 }
 
@@ -34,6 +34,11 @@ const IDENTIFYING_KEYS = new Set([
   'original_cwd',
   'scratchpad_dir',
   'added_dirs',
+  'scratchpad_path',
+  'memory_paths',
+  'additional_directories',
+  'messaging_socket_path',
+  'credential_expires_at',
   'codexhome',
   'git_worktree',
   'repo',
@@ -74,7 +79,10 @@ describe('test/fixtures', () => {
     expect(text.match(/(\/Users\/|Users\\\\)[^/\\"]+/g)).toBeNull();
     expect(text.match(/\/tmp\/[^"]*/g)).toBeNull();
     const found: string[] = [];
-    collect(JSON.parse(text), '$', found);
+    const values = file.endsWith('.jsonl')
+      ? text.split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line))
+      : [JSON.parse(text)];
+    values.forEach((value, index) => collect(value, `$[${index}]`, found));
     expect(found).toEqual([]);
   });
 });

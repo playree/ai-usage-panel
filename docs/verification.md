@@ -12,6 +12,8 @@ AIUP-2。公式の仕組みだけで Claude Code と Codex の利用枠を取得
 | Claude: ターミナル版の StatusLine で `rate_limits` を受け取れるか | 受け取れる。セッションの最初の応答の後から |
 | Claude: VS Code 拡張版の StatusLine で `rate_limits` を受け取れるか | **受け取れない。拡張版は StatusLine のコマンドを実行しない** |
 | Claude: StatusLine で利用枠が減らないか | 減らない（コマンドは 3 回実行されたが、API の要求はプロンプトの 1 回だけ） |
+| Claude: `claude -p /usage` で取得できるか | **取得できる。** stream-json の `usage_report.rate_limits` に構造化された値が入る。パネルを使っていても拡張から取得できる |
+| Claude: `/usage` で利用枠が減らないか | 減らない（ローカルのコマンドとして処理され、`num_turns: 0`・`total_cost_usd: 0`） |
 | Windows・macOS | **未検証**（今回は Linux だけを検証する方針。Windows は別チケットで行う） |
 
 ## 環境
@@ -20,7 +22,7 @@ AIUP-2。公式の仕組みだけで Claude Code と Codex の利用枠を取得
 | --- | --- |
 | OS | Ubuntu 24.04.5 LTS（x86_64。VS Code Remote の接続先） |
 | VS Code | 1.150.0 |
-| Claude Code（ターミナル版） | 2.1.326（`~/.local/bin/claude`） |
+| Claude Code（ターミナル版） | StatusLine の検証は 2.1.326、`/usage` の検証は 2.1.346（途中で自動更新された。`~/.local/bin/claude`） |
 | Claude Code（VS Code 拡張版） | anthropic.claude-code 2.1.346（linux-x64。拡張に同梱の claude を使う） |
 | Codex CLI | codex-cli 0.172.0（`~/.local/bin/codex`） |
 | Node.js（検証用スクリプトの実行） | v24.15.0 |
@@ -127,12 +129,62 @@ app-server は起動したディレクトリの `.codex/config.toml` を読み�
 - ドキュメントに「The status line runs locally and does not consume API tokens.」とある。
 - ターミナル版のセッションの `/usage` は「Prompt cache (main): 1 request」で、コマンドを 3 回実行しても API の要求はプロンプトの 1 回だけだった。2 回目と 3 回目の `used_percentage` も同じだった。
 
+## Claude Code（`claude -p /usage`）
+
+VS Code 拡張版で StatusLine が使えないため、追加で検証した。`/usage` を print モードで実行する方法は、Web の記事（2026-12-06）で紹介されていたもの。記事では `--output-format json` の文章を正規表現で読んでいたが、`stream-json` にすると構造化された値が得られる。
+
+### 手順
+
+[scripts/verify/claude-usage-probe.mjs](../scripts/verify/claude-usage-probe.mjs) で、ワークスペースと関係のないディレクトリから shell を介さずに次を実行した。
+
+```sh
+claude -p /usage --output-format stream-json --verbose --no-session-persistence --safe-mode
+```
+
+- `--no-session-persistence`: セッションのファイルを残さない（実行の前後で `~/.claude/projects` の JSONL の数は変わらなかった）。
+- `--safe-mode`: フック・MCP サーバー・プラグインなどを無効にする。付けないと、ユーザーの SessionStart フックが動いた（stream-json に `hook_started` が出た）。付けると出なかった。認証はそのまま使える。
+- `--bare` は OAuth を読まなくなるので、サブスクリプションの `/usage` には使えない。
+- 実行は約 1 秒。
+
+### 結果
+
+出力は `system:init`・`system:commands_changed`・`assistant`・`result:success` の 4 行（[test/fixtures/claude/usage.stream.jsonl](../test/fixtures/claude/usage.stream.jsonl) は assistant と result の 2 行）。assistant メッセージの `usage_report.rate_limits` は次の形だった。
+
+```json
+{
+  "limits": [
+    { "kind": "session", "group": "session", "percent": 4, "resets_at": "2026-12-14T09:40:00.585091+00:00", "scope": null, "severity": "normal", "is_active": false },
+    { "kind": "weekly_all", "group": "weekly", "percent": 47, "resets_at": "2026-12-15T10:00:00.585116+00:00", "scope": null, "severity": "normal", "is_active": true }
+  ],
+  "extra_usage": { "is_enabled": false, "monthly_limit": null, "used_credits": null, "utilization": null, "currency": null }
+}
+```
+
+- `kind: "session"` が 5 時間枠、`kind: "weekly_all"` が週間枠。`percent` は整数、`resets_at` は ISO 8601 の文字列。
+- 同じ値が `/usage` の文章（「Current session: 4% used · … resets Dec 14, 6:40pm」「Current week (all models): 47% used · … resets Dec 15, 7pm」）にも出る。文章は分単位までで、表示形式も仕様ではないので読まない。
+- パネルの `/usage` も同じコマンド。13:20 ごろにパネルで実行した `/usage` は 17%・45% で、リセット時刻は StatusLine の値と同じだった。
+- `usage_report` も `--output-format stream-json` の `/usage` の出力の形も、公開された仕様ではない。
+
+### 利用枠が減らないこと
+
+- result は `local_command: "usage"`・`num_turns: 0`・`total_cost_usd: 0`・`duration_api_ms: 0`。assistant メッセージの `model` は `<synthetic>` で、トークンの使用量はすべて 0。
+- 2 回続けて実行しても同じだった。
+- shell を介すと `/usage` がパスに変換され、普通のプロンプトとして送られて利用枠を消費することがある（Git Bash のパス変換。記事による）。shell を介さずに spawn すれば起きない。
+
+### 採らなかった方法
+
+- **`rate_limit_event`（stream-json）:** `claude -p` に短いプロンプトを送ると、`rate_limit_info.unifiedWindows.five_hour / seven_day` に `utilization`（0〜1、0.01 刻み）と `resetsAt`（Unix 秒）が入ったイベントが届いた。2 ターン目には届かず、値が変わったときだけ出るとみられる。拡張から読むには Claude Code 拡張の設定 `claudeCode.claudeProcessWrapper` で起動を中継するしかなく、パネルの通信をすべて中継することになるので採らない（この確認では短いプロンプトを 3 回送った）。
+- **transcript の JSONL:** パネルで `/usage` を実行すると、その結果が `~/.claude/projects` の会話ファイルに残る。会話のファイルは読まない方針なので採らない。
+- **StatusLine を書き出す記事（2026-05-30）:** こちらの StatusLine 方式と同じで、記事自身も、パネルは statusLine を描画しないとしている。
+
 ## 未検証の項目
 
 | 項目 | 理由・扱い |
 | --- | --- |
 | Windows の StatusLine のコマンド形式（Git Bash 経由・PowerShell 経由） | 今回は Linux だけの方針。別チケットで検証する。ドキュメントでは、Git Bash があれば Git Bash、なければ PowerShell で実行され、パスは `/` 区切りで書く必要がある |
 | Windows での `codex app-server` の spawn（npm の shim `codex.cmd` と exe） | 同上 |
+| Windows での `claude -p /usage` の spawn と結果 | 同上 |
+| `/usage` の `limits` に `session`・`weekly_all` 以外の `kind` が入る場合（モデル別の週間枠など） | このアカウントでは 2 種類だけだった |
 | macOS | 同上 |
 | `account/rateLimits/updated` の実際の形 | 読み取りだけでは届かない。Codex で作業中に届くと考えられる |
 | 複数バケット・`windowDurationMins` が 300・10080 以外の応答 | このアカウントでは `codex` バケットだけだった |
@@ -150,13 +202,16 @@ app-server は起動したディレクトリの `.codex/config.toml` を読み�
 
 ### AIUP-5・AIUP-6（Claude）
 
-- **VS Code 拡張版の Claude Code だけを使う人には、Claude の利用枠を表示できない。** 値が更新されるのは、ターミナル版（VS Code の統合ターミナルを含む）を使ったときだけになる。README と UI での説明について判断が必要。
-- セッションの最初の実行には `rate_limits` がないので、そのときはキャッシュを更新しない（AIUP-5 の仕様どおり）。
-- stdin には今後もフィールドが増えうる（今回は `scratchpad_dir`）。必要なフィールドだけを抜き出す方式にする。
+- **Claude の取得元は StatusLine ではなく `claude -p /usage` にする。** StatusLine では、VS Code 拡張版を使っている間は値が取れない。`/usage` なら、どちらを使っていても拡張から定期的にも手動でも取得できる。`~/.claude/settings.json` を変更する必要もなくなる（AIUP-6 が不要になる）。
+- `claude` は shell を介さずに、ワークスペースの外を作業ディレクトリにして、`-p /usage --output-format stream-json --verbose --no-session-persistence --safe-mode` で起動する。
+- **利用枠を消費しないことを毎回確かめる。** result の `local_command` が `usage`、`num_turns` が 0、`total_cost_usd` が 0 のすべてを満たさなければ（1 つでも外れたら）失敗として扱い、自動更新を止める。
+- `usage_report.rate_limits.limits` を厳格に検証する。`kind` が `session` なら 5 時間枠、`weekly_all` なら週間枠。それ以外は別の枠として保持し、合算しない。形が合わなければ不明とし、文章の解析で補わない。
+- 定期更新の間隔は Codex と同じ考え方にし（既定 300 秒・最小 60 秒）、失敗したらバックオフする。
+- stream-json には `session_id`・`cwd`・メモリのパスなども入るので、生の出力をログに出さない。
 
 ## サンプルと検証用スクリプト
 
-- 匿名化した応答: [test/fixtures/codex/](../test/fixtures/codex/)、[test/fixtures/claude/](../test/fixtures/claude/)。JSON-RPC のメッセージ全体（`id` と `result` または `error`）を 1 ファイルずつ置いている。
-- [scripts/verify/anonymize.mjs](../scripts/verify/anonymize.mjs): 識別子のキー（メールアドレス・アカウント・ユーザー・セッション・パスなど）の値を置き換え、ほかの文字列に含まれるメールアドレス・UUID・ホームディレクトリ・ユーザー名・ホスト名も置き換える。出力は目で確認してからコミットする。
-- [test/fixtures.test.ts](../test/fixtures.test.ts): `test/fixtures/` のすべての JSON に、メールアドレス・UUID（すべて 0 のものを除く）・`/home/user` 以外のホームのパス（macOS・Windows の形を含む）・`/tmp` のパス・識別子のキーの実値がないことを検査する。
+- 匿名化した応答: [test/fixtures/codex/](../test/fixtures/codex/)、[test/fixtures/claude/](../test/fixtures/claude/)。Codex は JSON-RPC のメッセージ全体（`id` と `result` または `error`）を 1 ファイルずつ、Claude の `/usage` は stream-json の行（JSONL）を置いている。`/usage` の文章のうち、使用状況の分析（「What's contributing to your usage?」以降）は削った。
+- [scripts/verify/anonymize.mjs](../scripts/verify/anonymize.mjs): JSON と JSONL に対応する。識別子のキー（メールアドレス・アカウント・ユーザー・セッション・パスなど）の値を置き換え、ほかの文字列に含まれるメールアドレス・UUID・ホームディレクトリ・ユーザー名・ホスト名も置き換える。出力は目で確認してからコミットする。
+- [test/fixtures.test.ts](../test/fixtures.test.ts): `test/fixtures/` のすべての JSON・JSONL に、メールアドレス・UUID（すべて 0 のものを除く）・`/home/user` 以外のホームのパス（macOS・Windows の形を含む）・`/tmp` のパス・識別子のキーの実値がないことを検査する。
 - 生のキャプチャ（識別子を含む）は、リポジトリに入れない。

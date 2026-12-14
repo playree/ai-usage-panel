@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Verification only (AIUP-2): anonymizes a captured JSON file before it goes into the repository.
 //
-// Usage: node scripts/verify/anonymize.mjs <input.json> <output.json>
+// Usage: node scripts/verify/anonymize.mjs <input.json|input.jsonl> <output>
+//
+// A .jsonl input is anonymized line by line (one JSON value per line, as in stream-json).
 //
 // Replaces the values of identifying keys (e-mail, account, user, session, paths, repository,
 // host) with placeholders, and every e-mail address, UUID, home directory, user name and host name
@@ -32,6 +34,11 @@ const SENSITIVE_KEYS = new Map(
     project_dir: '/home/user/project',
     original_cwd: '/home/user/project',
     scratchpad_dir: '<scratchpad-dir>',
+    scratchpad_path: '<scratchpad-dir>',
+    memory_paths: '<memory-path>',
+    additional_directories: '/home/user/other',
+    messaging_socket_path: '<socket-path>',
+    credential_expires_at: '<credential-expires-at>',
     added_dirs: '/home/user/other',
     git_worktree: '<worktree>',
     repo: '<repo>',
@@ -99,8 +106,13 @@ function anonymize(value) {
 
 const [input, output] = process.argv.slice(2);
 if (!input || !output) {
-  process.stderr.write('Usage: node scripts/verify/anonymize.mjs <input.json> <output.json>\n');
+  process.stderr.write('Usage: node scripts/verify/anonymize.mjs <input.json|input.jsonl> <output>\n');
   process.exit(2);
 }
-const result = anonymize(JSON.parse(readFileSync(input, 'utf8')));
-writeFileSync(output, `${JSON.stringify(result, null, 2)}\n`);
+const text = readFileSync(input, 'utf8');
+if (input.endsWith('.jsonl')) {
+  const lines = text.split('\n').filter((line) => line.trim() !== '');
+  writeFileSync(output, lines.map((line) => `${JSON.stringify(anonymize(JSON.parse(line)))}\n`).join(''));
+} else {
+  writeFileSync(output, `${JSON.stringify(anonymize(JSON.parse(text)), null, 2)}\n`);
+}
