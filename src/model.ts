@@ -10,10 +10,21 @@ export type Provider = (typeof PROVIDERS)[number];
 export const WINDOW_KINDS = ['fiveHour', 'weekly', 'other'] as const;
 export type WindowKind = (typeof WINDOW_KINDS)[number];
 
+/**
+ * A separate group of limits of a provider, such as a Codex limit other than the main `codex` limit. Its windows are
+ * kept apart from the main ones and never added to them.
+ */
+export type UsageBucket = {
+  id: string;
+  name: string | null;
+};
+
 /** One usage limit window, such as the 5-hour or the weekly limit. null means unknown, never 0. */
 export type UsageWindow = {
   id: string;
   kind: WindowKind;
+  /** null for the main limits of the provider, which are the ones shown first. */
+  bucket: UsageBucket | null;
   durationMinutes: number | null;
   usedPercent: number | null;
   resetsAtMs: number | null;
@@ -29,7 +40,13 @@ export type UsageSnapshot = {
   sourceUpdatedAtMs: number | null;
 };
 
-export type ProviderStatus = 'ok' | 'cached' | 'unknown' | 'notConfigured' | 'unauthenticated' | 'error';
+/**
+ * - `ok`: read now. `cached`: read from the cache, not yet refreshed.
+ * - `notConfigured`: the CLI was not found. `unauthenticated`: not signed in, or the sign-in has expired.
+ * - `unsupported`: signed in in a way that has no subscription limits (for example, a Codex API key).
+ * - `error`: the last refresh failed; the snapshot, if any, is the last one read.
+ */
+export type ProviderStatus = 'ok' | 'cached' | 'unknown' | 'notConfigured' | 'unauthenticated' | 'unsupported' | 'error';
 
 export type ProviderState = {
   status: ProviderStatus;

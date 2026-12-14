@@ -52,7 +52,7 @@ function snapshot(observedAtMs: number, usedPercent: number | null = 20): UsageS
   return {
     schemaVersion: 1,
     provider: 'claude',
-    windows: [{ id: 'session', kind: 'fiveHour', durationMinutes: 300, usedPercent, resetsAtMs: 1797230155000 }],
+    windows: [{ id: 'session', kind: 'fiveHour', bucket: null, durationMinutes: 300, usedPercent, resetsAtMs: 1797230155000 }],
     observedAtMs,
     sourceUpdatedAtMs: null,
   };
