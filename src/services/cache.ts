@@ -78,6 +78,13 @@ function errorCode(error: unknown): unknown {
   return error !== null && typeof error === 'object' && 'code' in error ? error.code : undefined;
 }
 
+/**
+ * Owner directories of locks that this process finished with but could not remove (for example, a permission error).
+ * They are removed before the next lock is taken. A lock of this process that is still in use is not in this set, so
+ * it is never removed by mistake even though its PID is alive.
+ */
+const unreleasedOwners = new Set<string>();
+
 function lockOwnerExited(owner: string): boolean {
   const match = /^(\d+)-[\da-f-]{36}$/.exec(owner);
   if (match === null) return false;
@@ -176,9 +183,24 @@ export class UsageCache {
       }
       return await write();
     } finally {
-      await this.removeEmptyDirectory(path.join(ownedDirectory, owner));
-      await this.removeEmptyDirectory(ownedDirectory);
+      await this.releaseLock(ownedDirectory, owner, ownedDirectory === lock);
     }
+  }
+
+  /**
+   * Removes the owner directory and then the lock directory. A failure does not fail the write, whose snapshot is
+   * already saved: a published lock whose owner directory is left is recorded and removed before the next lock.
+   */
+  private async releaseLock(directory: string, owner: string, published: boolean): Promise<void> {
+    const ownerDirectory = path.join(directory, owner);
+    try {
+      await this.removeEmptyDirectory(ownerDirectory);
+    } catch {
+      if (published) unreleasedOwners.add(ownerDirectory);
+      return;
+    }
+    // An empty lock left here does not block the next writer: clearAbandonedLock removes it.
+    await this.removeEmptyDirectory(directory).catch(() => undefined);
   }
 
   private async clearAbandonedLock(lock: string): Promise<void> {
@@ -189,8 +211,11 @@ export class UsageCache {
       if (errorCode(error) !== 'ENOENT') throw error;
       return;
     }
-    if (owners.length === 1 && lockOwnerExited(owners[0])) {
-      await this.removeEmptyDirectory(path.join(lock, owners[0]));
+    if (owners.length === 1) {
+      const ownerDirectory = path.join(lock, owners[0]);
+      if (!unreleasedOwners.has(ownerDirectory) && !lockOwnerExited(owners[0])) return;
+      await this.removeEmptyDirectory(ownerDirectory);
+      unreleasedOwners.delete(ownerDirectory);
     } else if (owners.length !== 0) {
       return;
     }

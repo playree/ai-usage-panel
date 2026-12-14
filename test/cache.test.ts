@@ -213,6 +213,39 @@ describe('UsageCache', () => {
     expect(await fsPromises.readdir(dir)).toEqual(['claude.json']);
   });
 
+  it('resumes writing after the owner of its own finished lock could not be removed', async () => {
+    let failRemoval = true;
+    const fs: CacheFs = {
+      ...fsPromises,
+      rmdir: async (path) => {
+        if (failRemoval && dirname(path) === join(dir, 'claude.json.lock')) {
+          throw Object.assign(new Error('Permission denied'), { code: 'EACCES' });
+        }
+        await fsPromises.rmdir(path);
+      },
+    };
+    const cache = new UsageCache(dir, { fs, sleep: async () => undefined });
+    expect(await cache.write(snapshot(1000, 10))).toBe('written');
+    expect((await fsPromises.readdir(dir)).sort()).toEqual(['claude.json', 'claude.json.lock']);
+
+    failRemoval = false;
+    expect(await cache.write(snapshot(2000, 30))).toBe('written');
+    expect(await cache.read('claude')).toEqual(snapshot(2000, 30));
+    expect(await fsPromises.readdir(dir)).toEqual(['claude.json']);
+  });
+
+  it('does not remove a lock of this process that is still in use', async () => {
+    const lock = join(dir, 'claude.json.lock', `${process.pid}-${randomUUID()}`);
+    await fsPromises.mkdir(lock, { recursive: true });
+    let waits = 0;
+    const cache = new UsageCache(dir, { sleep: async () => void waits++ });
+    await expect(cache.write(snapshot(1000))).rejects.toMatchObject({
+      code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/),
+    });
+    expect(waits).toBeGreaterThan(0);
+    expect(await fsPromises.readdir(join(dir, 'claude.json.lock'))).toHaveLength(1);
+  });
+
   it('preserves an existing observation when reading it for a write fails', async () => {
     const cache = new UsageCache(dir);
     await cache.write(snapshot(2000, 30));
