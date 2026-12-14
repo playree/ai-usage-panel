@@ -1,0 +1,9 @@
+{
+  "id": 1,
+  "result": {
+    "userAgent": "ai-usage-panel/0.172.0 (Ubuntu 24.4.0; x86_64) unknown (ai-usage-panel; 0.0.0)",
+    "codexHome": "<codex-home>",
+    "platformFamily": "unix",
+    "platformOs": "linux"
+  }
+}

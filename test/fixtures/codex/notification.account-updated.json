@@ -1,0 +1,9 @@
+{
+  "method": "account/updated",
+  "params": {
+    "authMode": "chatgpt",
+    "planType": "plus",
+    "reason": "workspaceRoutingReady"
+  },
+  "emittedAtMs": 1797215951388
+}

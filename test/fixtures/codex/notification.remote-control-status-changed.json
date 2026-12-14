@@ -1,0 +1,10 @@
+{
+  "method": "remoteControl/status/changed",
+  "params": {
+    "status": "disabled",
+    "serverName": "<server-name>",
+    "installationId": "<installation-id>",
+    "environmentId": null
+  },
+  "emittedAtMs": 1797215950227
+}
