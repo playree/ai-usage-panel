@@ -176,6 +176,22 @@ describe('parseUsageSnapshot', () => {
     ]);
   });
 
+  it('classifies cached windows by their validated duration', () => {
+    const parsed = parseUsageSnapshot({
+      ...snapshot,
+      windows: [
+        { ...snapshot.windows[0], kind: 'weekly' },
+        { ...snapshot.windows[1], kind: 'fiveHour' },
+        { ...snapshot.windows[1], durationMinutes: '10080' },
+      ],
+    });
+    expect(parsed?.windows).toEqual([
+      snapshot.windows[0],
+      snapshot.windows[1],
+      { ...snapshot.windows[1], kind: 'other', durationMinutes: null },
+    ]);
+  });
+
   it('drops windows that cannot be read', () => {
     const parsed = parseUsageSnapshot({
       ...snapshot,

@@ -82,12 +82,12 @@ function toWindowKind(value: unknown): WindowKind | null {
 function parseUsageWindow(value: unknown): UsageWindow | null {
   if (!isRecord(value)) return null;
   const { id } = value;
-  const kind = toWindowKind(value.kind);
-  if (typeof id !== 'string' || id === '' || kind === null) return null;
+  if (typeof id !== 'string' || id === '' || toWindowKind(value.kind) === null) return null;
+  const durationMinutes = toDurationMinutes(value.durationMinutes);
   return {
     id,
-    kind,
-    durationMinutes: toDurationMinutes(value.durationMinutes),
+    kind: classifyWindow(durationMinutes),
+    durationMinutes,
     usedPercent: toPercent(value.usedPercent),
     resetsAtMs: toEpochMs(value.resetsAtMs),
   };

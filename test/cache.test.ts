@@ -1,3 +1,6 @@
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import * as fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -57,16 +60,18 @@ function snapshot(observedAtMs: number, usedPercent: number | null = 20): UsageS
 
 type Call = { op: keyof CacheFs; args: unknown[] };
 
-/** The real file operations, recorded; rename fails with renameErrors in turn before it succeeds. */
+/** Records file operations and injects errors into the cache file replacement. */
 function recordingFs(renameErrors: Array<string | undefined> = []): { fs: CacheFs; calls: Call[] } {
   const calls: Call[] = [];
   const fs: CacheFs = {
+    ...fsPromises,
     mkdir: (path, options) => (calls.push({ op: 'mkdir', args: [path, options] }), fsPromises.mkdir(path, options)),
     readFile: (path, encoding) => (calls.push({ op: 'readFile', args: [path] }), fsPromises.readFile(path, encoding)),
     writeFile: (path, data, options) => (
       calls.push({ op: 'writeFile', args: [path, data, options] }), fsPromises.writeFile(path, data, options)
     ),
     rename: async (from, to) => {
+      if (!to.endsWith('.json')) return fsPromises.rename(from, to);
       calls.push({ op: 'rename', args: [from, to] });
       const code = renameErrors.shift();
       if (code !== undefined) throw Object.assign(new Error(code), { code });
@@ -75,6 +80,14 @@ function recordingFs(renameErrors: Array<string | undefined> = []): { fs: CacheF
     rm: (path, options) => (calls.push({ op: 'rm', args: [path] }), fsPromises.rm(path, options)),
   };
   return { fs, calls };
+}
+
+function gate(): { wait: Promise<void>; open: () => void } {
+  let open!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { wait, open };
 }
 
 describe('UsageCache', () => {
@@ -147,6 +160,76 @@ describe('UsageCache', () => {
     const results = await Promise.all([cache.write(snapshot(2000, 30)), cache.write(snapshot(1000, 10))]);
     expect(results).toEqual(['written', 'skipped']);
     expect(await cache.read('claude')).toEqual(snapshot(2000, 30));
+  });
+
+  it('compares observation times under a lock shared by separate cache instances', async () => {
+    const target = join(dir, 'claude.json');
+    const beforeReplace = gate();
+    const allowReplace = gate();
+    const waitingForLock = gate();
+    const recentCache = new UsageCache(dir, {
+      fs: {
+        ...fsPromises,
+        rename: async (from, to) => {
+          if (to === target) {
+            beforeReplace.open();
+            await allowReplace.wait;
+          }
+          await fsPromises.rename(from, to);
+        },
+      },
+    });
+    const recentWrite = recentCache.write(snapshot(2000, 30));
+    try {
+      await Promise.race([beforeReplace.wait, recentWrite]);
+      const olderCache = new UsageCache(dir, {
+        sleep: async () => {
+          waitingForLock.open();
+          await recentWrite;
+        },
+      });
+      const olderWrite = olderCache.write(snapshot(1000, 10));
+      await Promise.race([waitingForLock.wait, olderWrite]);
+      allowReplace.open();
+
+      await expect(Promise.all([recentWrite, olderWrite])).resolves.toEqual(['written', 'skipped']);
+      expect(await olderCache.read('claude')).toEqual(snapshot(2000, 30));
+      expect(await fsPromises.readdir(dir)).toEqual(['claude.json']);
+    } finally {
+      allowReplace.open();
+      await recentWrite.catch(() => undefined);
+    }
+  });
+
+  it('recovers a cache lock left by a process that exited', async () => {
+    const child = spawn(process.execPath, ['-e', '']);
+    expect(await once(child, 'exit')).toEqual([0, null]);
+    const lock = join(dir, 'claude.json.lock', `${child.pid}-${randomUUID()}`);
+    await fsPromises.mkdir(lock, { recursive: true });
+
+    const cache = new UsageCache(dir);
+    expect(await cache.write(snapshot(1000))).toBe('written');
+    expect(await cache.read('claude')).toEqual(snapshot(1000));
+    expect(await fsPromises.readdir(dir)).toEqual(['claude.json']);
+  });
+
+  it('preserves an existing observation when reading it for a write fails', async () => {
+    const cache = new UsageCache(dir);
+    await cache.write(snapshot(2000, 30));
+    const unreadable = new UsageCache(dir, {
+      fs: {
+        ...fsPromises,
+        readFile: async () => {
+          throw Object.assign(new Error('Cache is busy'), { code: 'EBUSY' });
+        },
+      },
+    });
+
+    expect(await unreadable.read('claude')).toBeNull();
+    await expect(unreadable.write(snapshot(1000, 10))).rejects.toMatchObject({ code: 'EBUSY' });
+    expect(await cache.read('claude')).toEqual(snapshot(2000, 30));
+    expect(await fsPromises.readdir(dir)).toEqual(['claude.json']);
+    expect(await cache.write(snapshot(3000, 40))).toBe('written');
   });
 
   it('keeps only the fields of the snapshot', async () => {

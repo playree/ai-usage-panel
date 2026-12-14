@@ -43,9 +43,11 @@ export function defaultCacheDirectory(): string {
 /** The file operations the cache uses; tests replace them to record the calls or to make them fail. */
 export interface CacheFs {
   mkdir(path: string, options: { recursive: true; mode: number }): Promise<unknown>;
+  readdir(path: string): Promise<string[]>;
   readFile(path: string, encoding: 'utf8'): Promise<string>;
   writeFile(path: string, data: string, options: { encoding: 'utf8'; mode: number; flag: 'wx' }): Promise<void>;
   rename(oldPath: string, newPath: string): Promise<void>;
+  rmdir(path: string): Promise<void>;
   rm(path: string, options: { force: true }): Promise<void>;
 }
 
@@ -59,11 +61,12 @@ export type UsageCacheOptions = {
 export type WriteResult = 'written' | 'skipped';
 
 /**
- * On Windows, rename fails while another process (another VS Code window, an antivirus scanner) has the target open.
- * Such failures are retried after these delays.
+ * On Windows, renaming or removing a path can fail while another process has it open.
  */
-const RENAME_RETRY_DELAYS_MS = [50, 100, 200, 400];
-const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const WINDOWS_RETRY_DELAYS_MS = [50, 100, 200, 400];
+const RETRYABLE_WINDOWS_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const LOCK_RETRY_DELAY_MS = 50;
+const LOCK_MAX_RETRIES = 60;
 
 /**
  * A saved snapshot observed further than this in the future was written while the clock was ahead. It is overwritten,
@@ -75,12 +78,25 @@ function errorCode(error: unknown): unknown {
   return error !== null && typeof error === 'object' && 'code' in error ? error.code : undefined;
 }
 
+function lockOwnerExited(owner: string): boolean {
+  const match = /^(\d+)-[\da-f-]{36}$/.exec(owner);
+  if (match === null) return false;
+  const pid = Number(match[1]);
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff || pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return errorCode(error) === 'ESRCH';
+  }
+}
+
 export class UsageCache {
   private readonly platform: NodeJS.Platform;
   private readonly fs: CacheFs;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
-  /** Writes of the same provider in this process run one at a time. */
+  /** Queue writes to the same provider from this instance in call order. */
   private readonly pending = new Map<Provider, Promise<unknown>>();
 
   constructor(
@@ -98,11 +114,16 @@ export class UsageCache {
   }
 
   /** The saved snapshot of the provider, or null when there is none or it cannot be read. */
-  async read(provider: Provider): Promise<UsageSnapshot | null> {
+  read(provider: Provider): Promise<UsageSnapshot | null> {
+    return this.readSnapshot(provider).catch(() => null);
+  }
+
+  private async readSnapshot(provider: Provider): Promise<UsageSnapshot | null> {
     let text: string;
     try {
       text = await this.fs.readFile(this.filePath(provider), 'utf8');
-    } catch {
+    } catch (error) {
+      if (errorCode(error) !== 'ENOENT') throw error;
       return null;
     }
     const snapshot = parseUsageSnapshot(parseJson(text));
@@ -110,9 +131,8 @@ export class UsageCache {
   }
 
   /**
-   * Saves the snapshot unless the saved one was observed later (but not in the future). The file is written to a temporary file in the same
-   * directory and renamed over the old one, so a reader never sees half a file. Between windows the check and the
-   * rename are not atomic: two windows writing at the same moment may keep either one, which are both recent.
+   * Saves the snapshot unless the saved one was observed later (but not in the future). A per-file lock covers the
+   * timestamp check and the atomic replacement, including when multiple VS Code windows share the cache.
    */
   write(snapshot: UsageSnapshot): Promise<WriteResult> {
     const previous = this.pending.get(snapshot.provider) ?? Promise.resolve();
@@ -127,16 +147,75 @@ export class UsageCache {
   private async writeNow(snapshot: UsageSnapshot): Promise<WriteResult> {
     const clean = parseUsageSnapshot(snapshot);
     if (clean === null) throw new TypeError('The usage snapshot is not valid');
-    const saved = await this.read(clean.provider);
+    await this.fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
+    const target = this.filePath(clean.provider);
+    return this.withWriteLock(target, () => this.replaceSnapshot(target, clean));
+  }
+
+  private async withWriteLock(target: string, write: () => Promise<WriteResult>): Promise<WriteResult> {
+    const lock = `${target}.lock`;
+    const id = randomUUID();
+    const candidate = `${lock}-${id}`;
+    const owner = `${process.pid}-${id}`;
+    let ownedDirectory = candidate;
+    try {
+      // Publish a nonempty directory atomically. Renaming cannot replace another writer's nonempty lock.
+      await this.fs.mkdir(path.join(candidate, owner), { recursive: true, mode: 0o700 });
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await this.fs.rename(candidate, lock);
+          ownedDirectory = lock;
+          break;
+        } catch (error) {
+          const code = errorCode(error);
+          const busy = code === 'EEXIST' || code === 'ENOTEMPTY' || this.isRetryableWindowsError(code);
+          if (!busy || attempt === LOCK_MAX_RETRIES) throw error;
+          await this.clearAbandonedLock(lock);
+          await this.sleep(LOCK_RETRY_DELAY_MS);
+        }
+      }
+      return await write();
+    } finally {
+      await this.removeEmptyDirectory(path.join(ownedDirectory, owner));
+      await this.removeEmptyDirectory(ownedDirectory);
+    }
+  }
+
+  private async clearAbandonedLock(lock: string): Promise<void> {
+    let owners: string[];
+    try {
+      owners = await this.fs.readdir(lock);
+    } catch (error) {
+      if (errorCode(error) !== 'ENOENT') throw error;
+      return;
+    }
+    if (owners.length === 1 && lockOwnerExited(owners[0])) {
+      await this.removeEmptyDirectory(path.join(lock, owners[0]));
+    } else if (owners.length !== 0) {
+      return;
+    }
+    // Another writer can take the lock between these operations. rmdir only removes an empty directory.
+    await this.removeEmptyDirectory(lock);
+  }
+
+  private async removeEmptyDirectory(directory: string): Promise<void> {
+    try {
+      await this.withWindowsRetry(() => this.fs.rmdir(directory));
+    } catch (error) {
+      const code = errorCode(error);
+      if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') throw error;
+    }
+  }
+
+  private async replaceSnapshot(target: string, clean: UsageSnapshot): Promise<WriteResult> {
+    const saved = await this.readSnapshot(clean.provider);
     const savedIsNewer = saved !== null && saved.observedAtMs > clean.observedAtMs;
     if (savedIsNewer && saved.observedAtMs <= this.now() + FUTURE_TOLERANCE_MS) return 'skipped';
 
-    await this.fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const target = this.filePath(clean.provider);
     const temporary = `${target}.${randomUUID()}.tmp`;
     try {
       await this.fs.writeFile(temporary, `${JSON.stringify(clean)}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-      await this.renameWithRetry(temporary, target);
+      await this.withWindowsRetry(() => this.fs.rename(temporary, target));
     } catch (error) {
       await this.fs.rm(temporary, { force: true }).catch(() => undefined);
       throw error;
@@ -144,17 +223,20 @@ export class UsageCache {
     return 'written';
   }
 
-  private async renameWithRetry(from: string, to: string): Promise<void> {
+  private async withWindowsRetry(operation: () => Promise<void>): Promise<void> {
     for (let attempt = 0; ; attempt++) {
       try {
-        await this.fs.rename(from, to);
+        await operation();
         return;
       } catch (error) {
-        const delay = RENAME_RETRY_DELAYS_MS[attempt];
-        const retryable = this.platform === 'win32' && RETRYABLE_RENAME_CODES.has(String(errorCode(error)));
-        if (!retryable || delay === undefined) throw error;
+        const delay = WINDOWS_RETRY_DELAYS_MS[attempt];
+        if (!this.isRetryableWindowsError(errorCode(error)) || delay === undefined) throw error;
         await this.sleep(delay);
       }
     }
+  }
+
+  private isRetryableWindowsError(code: unknown): boolean {
+    return this.platform === 'win32' && typeof code === 'string' && RETRYABLE_WINDOWS_CODES.has(code);
   }
 }
