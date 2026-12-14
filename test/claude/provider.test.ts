@@ -300,6 +300,19 @@ describe('ClaudeProvider', () => {
     expect(second.spawns).toEqual([]);
   });
 
+  it('resumes the automatic refresh of every window after a manual refresh is verified in one of them', async () => {
+    const first = createHarness();
+    const second = createHarness();
+    await first.guard.withLock(() => first.guard.markPending());
+    expect(await first.provider.refreshOutcome('auto')).toBe('halt');
+    expect(await second.provider.refreshOutcome('auto')).toBe('halt');
+    expect(await first.provider.refreshOutcome('manual')).toBe('success');
+    // The next automatic run of the other window reads again.
+    expect(await second.provider.refreshOutcome('auto')).toBe('success');
+    expect(second.provider.currentState.autoRefreshStopped).toBeUndefined();
+    expect(second.spawns.map(({ args }) => args)).toEqual([['--version'], [...USAGE_ARGS]]);
+  });
+
   it('waits for a /usage of another window that takes longer than a cache write may wait', async () => {
     const first = createHarness({ mode: 'slow' });
     const second = createHarness();

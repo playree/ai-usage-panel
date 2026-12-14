@@ -181,23 +181,37 @@ describe('RefreshScheduler', () => {
     s.dispose();
   });
 
-  it('schedules nothing after a halt until the next manual refresh', async () => {
-    const { run, triggers, scheduler: s } = triggered(['halt', 'halt', 'success']);
+  it('keeps asking at the interval without backoff while halted, and only as automatic runs', async () => {
+    const { run, triggers, scheduler: s } = triggered(['halt', 'halt', 'halt', 'halt', 'success']);
     await s.refresh();
     expect(s.isHalted).toBe(true);
     expect(s.consecutiveFailures).toBe(1);
-    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(run).toHaveBeenCalledTimes(2);
+    // A new interval applies from now while halted.
     s.setIntervalMs(1 * MINUTE);
-    await vi.advanceTimersByTimeAsync(60 * MINUTE);
-    expect(run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1 * MINUTE);
+    expect(run).toHaveBeenCalledTimes(3);
     // An automatic refresh (such as after a setting changed) stays halted.
     await s.refreshAgain();
     expect(s.isHalted).toBe(true);
+    expect(triggers).toEqual(['auto', 'auto', 'auto', 'auto']);
+    // The stop ended (for example, by a manual refresh in another window): the next automatic run reads.
+    await vi.advanceTimersByTimeAsync(1 * MINUTE);
+    expect(s.isHalted).toBe(false);
+    expect(s.consecutiveFailures).toBe(0);
+    expect(triggers).toEqual(['auto', 'auto', 'auto', 'auto', 'auto']);
+    s.dispose();
+  });
+
+  it('resumes after a manual refresh while halted', async () => {
+    const { triggers, scheduler: s } = triggered(['halt', 'success']);
+    await s.refresh();
     await s.refresh('manual');
     expect(s.isHalted).toBe(false);
     expect(s.consecutiveFailures).toBe(0);
-    await vi.advanceTimersByTimeAsync(1 * MINUTE);
-    expect(triggers).toEqual(['auto', 'auto', 'manual', 'auto']);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(triggers).toEqual(['auto', 'manual', 'auto']);
     s.dispose();
   });
 

@@ -1,7 +1,8 @@
 /*
  * Runs a refresh at start, then at a fixed interval, and on demand. After a failure the next refresh waits longer each
  * time (exponential backoff, up to 30 minutes); a success goes back to the interval. A refresh that must not be repeated
- * on its own halts the timer until the next refresh on demand. Timers are injected for tests.
+ * on its own halts the scheduler: the timer then keeps asking at the interval, and the run must not read while its stop
+ * stays (it can end elsewhere, for example by a manual refresh in another window). Timers are injected for tests.
  */
 
 const SECOND_MS = 1000;
@@ -25,8 +26,8 @@ export function nextDelayMs(intervalMs: number, consecutiveFailures: number): nu
 
 /**
  * - `interrupted`: the refresh was dropped (for example, a setting changed under it): the failure count stays.
- * - `halt`: a failure after which nothing is refreshed until a manual refresh (for example, when reading the Claude
- *   limits may have used them).
+ * - `halt`: a failure after which nothing is read until a manual refresh (for example, when reading the Claude limits
+ *   may have used them). Automatic runs still come at the interval, to see whether the stop has ended.
  */
 export type RefreshOutcome = 'success' | 'failure' | 'interrupted' | 'halt';
 
@@ -62,7 +63,7 @@ export class RefreshScheduler {
     return this.failures;
   }
 
-  /** Whether the timer is halted until the next manual refresh. */
+  /** Whether the last run was halted: automatic runs then come at the interval, without backoff. */
   get isHalted(): boolean {
     return this.halted;
   }
@@ -82,7 +83,7 @@ export class RefreshScheduler {
     this.manualPending = false;
     this.running = this.runOnce(runTrigger).finally(() => {
       this.running = null;
-      if (!this.disposed && !this.halted) this.schedule(nextDelayMs(this.intervalMs, this.failures));
+      if (!this.disposed) this.schedule(this.halted ? this.intervalMs : nextDelayMs(this.intervalMs, this.failures));
     });
     return this.running;
   }
@@ -96,10 +97,13 @@ export class RefreshScheduler {
     await this.refresh();
   }
 
-  /** Changes the interval. A refresh that is waiting is rescheduled from now, unless it is waiting after a failure. */
+  /**
+   * Changes the interval. A refresh that is waiting is rescheduled from now, unless it is waiting after a failure that
+   * did not halt.
+   */
   setIntervalMs(intervalMs: number): void {
     this.intervalMs = intervalMs;
-    if (!this.disposed && !this.halted && this.running === null && this.failures === 0) this.schedule(intervalMs);
+    if (!this.disposed && this.running === null && (this.halted || this.failures === 0)) this.schedule(intervalMs);
   }
 
   /** Stops the timer. A refresh that is running ends without scheduling another one. */

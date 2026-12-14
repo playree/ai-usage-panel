@@ -20,6 +20,11 @@ const LOCK_MAX_RETRIES = 60;
 export type LockWaitOptions = {
   /** How long to wait for another holder before failing with its error (EEXIST or ENOTEMPTY). */
   maxWaitMs?: number;
+  /**
+   * Whether maxWaitMs applies to each holder: the wait starts again when the lock passes to another holder, so that
+   * only one holder that keeps it too long ends the wait, not several holders in turn.
+   */
+  waitForEachHolder?: boolean;
   /** Checked between attempts: when it returns true, the wait ends with LockWaitCancelledError. */
   cancelled?: () => boolean;
 };
@@ -70,7 +75,9 @@ export class FileLock {
     try {
       // Publish a nonempty directory atomically. Renaming cannot replace another writer's nonempty lock.
       await this.fs.mkdir(path.join(candidate, owner), { recursive: true, mode: 0o700 });
-      for (let attempt = 0; ; attempt++) {
+      let waits = 0;
+      let lastHolder: string | null = null;
+      for (;;) {
         try {
           await this.fs.rename(candidate, lock);
           ownedDirectory = lock;
@@ -78,9 +85,16 @@ export class FileLock {
         } catch (error) {
           const code = errorCode(error);
           const busy = code === 'EEXIST' || code === 'ENOTEMPTY' || this.isRetryableWindowsError(code);
-          if (!busy || attempt >= maxRetries) throw error;
+          if (!busy) throw error;
           if (options.cancelled?.() === true) throw new LockWaitCancelledError('the wait for the lock was cancelled');
-          await this.clearAbandonedLock(lock);
+          if (options.waitForEachHolder !== true && waits >= maxRetries) throw error;
+          const holder = await this.clearAbandonedLock(lock);
+          if (options.waitForEachHolder === true && holder !== null && holder !== lastHolder) {
+            lastHolder = holder;
+            waits = 0;
+          }
+          if (waits >= maxRetries) throw error;
+          waits++;
           await this.sleep(LOCK_RETRY_DELAY_MS);
         }
       }
@@ -106,24 +120,26 @@ export class FileLock {
     await this.removeEmptyDirectory(directory).catch(() => undefined);
   }
 
-  private async clearAbandonedLock(lock: string): Promise<void> {
+  /** Removes the lock if its holder is gone. Returns the holder that still has it, if there is one. */
+  private async clearAbandonedLock(lock: string): Promise<string | null> {
     let owners: string[];
     try {
       owners = await this.fs.readdir(lock);
     } catch (error) {
       if (errorCode(error) !== 'ENOENT') throw error;
-      return;
+      return null;
     }
     if (owners.length === 1) {
       const ownerDirectory = path.join(lock, owners[0]);
-      if (!unreleasedOwners.has(ownerDirectory) && !lockOwnerExited(owners[0])) return;
+      if (!unreleasedOwners.has(ownerDirectory) && !lockOwnerExited(owners[0])) return owners[0];
       await this.removeEmptyDirectory(ownerDirectory);
       unreleasedOwners.delete(ownerDirectory);
     } else if (owners.length !== 0) {
-      return;
+      return null;
     }
     // Another writer can take the lock between these operations. rmdir only removes an empty directory.
     await this.removeEmptyDirectory(lock);
+    return null;
   }
 
   private async removeEmptyDirectory(directory: string): Promise<void> {

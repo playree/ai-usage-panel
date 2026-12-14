@@ -61,7 +61,10 @@ export type ClaudeProviderOptions = {
   killTimeoutMs?: number;
   /** The most stdout that is read; a process that writes more is stopped. */
   maxOutputBytes?: number;
-  /** How long a read waits for another window to release the lock. By default, as long as that window can hold it. */
+  /**
+   * How long a read waits for each other window that has the lock (the wait starts again when the lock passes to
+   * another window). By default, as long as a window can hold it.
+   */
   lockWaitMs?: number;
 };
 
@@ -260,7 +263,7 @@ export class ClaudeProvider {
           stopped = false;
         }
         return { usage, stream, unverified, exit, executable, directory };
-      }, { maxWaitMs: this.lockWaitMs, cancelled: overtaken });
+      }, { maxWaitMs: this.lockWaitMs, waitForEachHolder: true, cancelled: overtaken });
       if (read === null) {
         this.warnOnce('Claude: the automatic refresh is stopped until you refresh manually');
         return settle(this.state);
