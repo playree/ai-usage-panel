@@ -1,0 +1,109 @@
+import { PROVIDERS, type Provider, type ProviderState, type UsageWindow } from '../model';
+import type { UsageView } from '../services/usageManager';
+import { DEFAULT_STALE_AFTER_MS, describeWindow, formatDuration, formatRelative, isStale, type Translate } from '../time';
+import { displayWindows, mainWindow, PROVIDER_TITLES, providerNotice, windowLabel } from './viewModel';
+
+/*
+ * The text and the tooltip of the status bar item, such as "Claude: 78% / 42%  Codex: 64% / 85%" (the 5-hour and the
+ * weekly limit left). It does not depend on the VS Code API.
+ */
+
+/** Shown for a value that is unknown, or whose window was reset and not read again. */
+export const UNKNOWN_TEXT = '—';
+/** Put before a value older than the stale threshold. */
+export const STALE_PREFIX = '~';
+
+/** Whether the values of the state are older than the threshold. */
+export function isStateStale(state: ProviderState, nowMs: number, staleAfterMs: number): boolean {
+  return state.snapshot !== null && isStale(state.snapshot.observedAtMs, nowMs, staleAfterMs);
+}
+
+function percentText(window: UsageWindow | null, nowMs: number, stale: boolean): string {
+  if (window === null) return UNKNOWN_TEXT;
+  const view = describeWindow(window, nowMs);
+  if (view.remainingPercent === null) return UNKNOWN_TEXT;
+  return `${stale ? STALE_PREFIX : ''}${view.remainingPercent}%`;
+}
+
+export function providerStatusText(provider: Provider, state: ProviderState, nowMs: number, staleAfterMs: number): string {
+  const stale = isStateStale(state, nowMs, staleAfterMs);
+  const fiveHour = percentText(mainWindow(state, 'fiveHour'), nowMs, stale);
+  const weekly = percentText(mainWindow(state, 'weekly'), nowMs, stale);
+  return `${PROVIDER_TITLES[provider]}: ${fiveHour} / ${weekly}`;
+}
+
+export function statusBarText(
+  view: UsageView,
+  nowMs: number,
+  staleAfterMs: number = DEFAULT_STALE_AFTER_MS,
+  providers: readonly Provider[] = PROVIDERS,
+): string {
+  return providers.map((provider) => providerStatusText(provider, view.states[provider], nowMs, staleAfterMs)).join('  ');
+}
+
+/** Escapes the characters that Markdown would read as formatting. */
+export function escapeMarkdown(text: string): string {
+  return text.replace(/[\\`*_{}[\]()#+\-.!|<>~]/g, '\\$&');
+}
+
+/** One line of a window, such as "5-hour limit: 78% left · Resets in 2h 15m (12/14 15:30)". */
+export function windowLine(
+  window: UsageWindow,
+  nowMs: number,
+  t: Translate,
+  formatDateTime: (ms: number) => string,
+): string {
+  const label = windowLabel(window, t);
+  const view = describeWindow(window, nowMs);
+  if (view.status === 'awaitingRefresh') return `${label}: ${t('Awaiting refresh')}`;
+  const remaining = view.remainingPercent === null ? t('Unknown') : t('{0}% left', view.remainingPercent);
+  const reset =
+    view.resetInMs === null || window.resetsAtMs === null
+      ? ''
+      : ` · ${t('Resets in {0}', formatDuration(view.resetInMs, t))} (${formatDateTime(window.resetsAtMs)})`;
+  return `${label}: ${remaining}${reset}`;
+}
+
+function providerTooltip(
+  provider: Provider,
+  view: UsageView,
+  nowMs: number,
+  t: Translate,
+  formatDateTime: (ms: number) => string,
+  staleAfterMs: number,
+): string {
+  const state = view.states[provider];
+  const heading = view.refreshing[provider]
+    ? `**${PROVIDER_TITLES[provider]}** · ${escapeMarkdown(t('Refreshing…'))}`
+    : `**${PROVIDER_TITLES[provider]}**`;
+  const lines = displayWindows(provider, state).map(
+    (window) => `- ${escapeMarkdown(windowLine(window, nowMs, t, formatDateTime))}`,
+  );
+  const observedAtMs = state.snapshot?.observedAtMs;
+  const updated =
+    observedAtMs === undefined
+      ? t('Last updated: {0}', t('Not read yet'))
+      : t('Last updated: {0}', formatRelative(observedAtMs, nowMs, t)) +
+        (isStateStale(state, nowMs, staleAfterMs) ? ` · ${t('Stale')}` : '');
+  const parts = [heading, lines.join('\n'), escapeMarkdown(updated)];
+  const notice = providerNotice(provider, state, t);
+  if (notice !== null) {
+    parts.push(`$(warning) **${escapeMarkdown(notice.label)}**: ${escapeMarkdown(notice.message)}`);
+    if (notice.detail !== '') parts.push(`\`${notice.detail.replace(/`/g, "'")}\``);
+  }
+  return parts.join('\n\n');
+}
+
+/** The Markdown of the tooltip: every window with its reset date and time left, when it was read, and the errors. */
+export function statusBarTooltip(
+  view: UsageView,
+  nowMs: number,
+  t: Translate,
+  formatDateTime: (ms: number) => string,
+  staleAfterMs: number = DEFAULT_STALE_AFTER_MS,
+  providers: readonly Provider[] = PROVIDERS,
+): string {
+  return providers
+    .map((provider) => providerTooltip(provider, view, nowMs, t, formatDateTime, staleAfterMs))
+    .join('\n\n---\n\n');
+}

@@ -14,5 +14,6 @@
     "allowJs": true,
     "checkJs": true
   },
-  "include": ["src", "test", "scripts", "esbuild.mjs"]
+  "include": ["src", "test", "scripts", "esbuild.mjs"],
+  "exclude": ["src/webview"]
 }

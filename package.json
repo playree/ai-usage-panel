@@ -37,13 +37,79 @@
     "onStartupFinished"
   ],
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "aiUsagePanel",
+          "title": "%viewsContainer.title%",
+          "icon": "media/activitybar.svg"
+        }
+      ]
+    },
+    "views": {
+      "aiUsagePanel": [
+        {
+          "type": "webview",
+          "id": "aiUsagePanel.panel",
+          "name": "%view.panel.name%"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "aiUsagePanel.refresh",
         "title": "%command.refresh.title%",
+        "category": "AI Usage Panel",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "aiUsagePanel.refreshing",
+        "title": "%command.refreshing.title%",
+        "category": "AI Usage Panel",
+        "icon": "$(sync~spin)",
+        "enablement": "false"
+      },
+      {
+        "command": "aiUsagePanel.openPanel",
+        "title": "%command.openPanel.title%",
         "category": "AI Usage Panel"
+      },
+      {
+        "command": "aiUsagePanel.openSettings",
+        "title": "%command.openSettings.title%",
+        "category": "AI Usage Panel",
+        "icon": "$(gear)"
       }
     ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "aiUsagePanel.refresh",
+          "when": "view == aiUsagePanel.panel && !aiUsagePanel.refreshing",
+          "group": "navigation@1"
+        },
+        {
+          "command": "aiUsagePanel.refreshing",
+          "when": "view == aiUsagePanel.panel && aiUsagePanel.refreshing",
+          "group": "navigation@1"
+        },
+        {
+          "command": "aiUsagePanel.openSettings",
+          "when": "view == aiUsagePanel.panel",
+          "group": "navigation@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "aiUsagePanel.refreshing",
+          "when": "false"
+        },
+        {
+          "command": "aiUsagePanel.openSettings",
+          "when": "false"
+        }
+      ]
+    },
     "configuration": {
       "title": "AI Usage Panel",
       "properties": {
@@ -65,6 +131,11 @@
           "default": "",
           "scope": "machine",
           "markdownDescription": "%config.codex.executablePath.description%"
+        },
+        "aiUsagePanel.statusBar.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "%config.statusBar.enabled.description%"
         }
       }
     }
@@ -72,7 +143,7 @@
   "scripts": {
     "build": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/webview",
     "test": "vitest run",
     "vscode:prepublish": "node esbuild.mjs --production",
     "package": "vsce package --no-dependencies"
