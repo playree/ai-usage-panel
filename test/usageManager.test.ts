@@ -65,6 +65,20 @@ describe('UsageManager', () => {
     expect(seen).toEqual([true, false]);
   });
 
+  it('does not show a run that is not to be shown', async () => {
+    const manager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, async () => undefined);
+    const listener = vi.fn();
+    manager.onDidChange(listener);
+    const run = vi.fn(async (): Promise<RefreshOutcome> => 'halt');
+    const tracked = manager.track('claude', run, (trigger) => trigger === 'manual');
+
+    await expect(tracked('auto')).resolves.toBe('halt');
+    expect(run).toHaveBeenCalledWith('auto');
+    expect(listener).not.toHaveBeenCalled();
+    await tracked('manual');
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
   it('ends the refreshing state when the run throws', async () => {
     const manager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, async () => undefined);
     const tracked = manager.track('codex', () => Promise.reject(new Error('failed')));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { escapeMarkdown, statusBarText, statusBarTooltip, windowLine } from '../src/view/statusBar';
+import { escapeMarkdown, nextTextChangeMs, statusBarText, statusBarTooltip, windowLine } from '../src/view/statusBar';
 import { EMPTY, FIVE_HOUR, HOUR, ja, MINUTE, NOW, okState, recordingTranslate, usageWindow, view, WEEKLY } from './helpers/views';
 
 const messages = new Set<string>();
@@ -55,7 +55,7 @@ describe('windowLine', () => {
 
 describe('statusBarTooltip', () => {
   it('has every window, when it was read and the errors of each provider', () => {
-    const codex = okState([FIVE_HOUR, WEEKLY], 'codex', { status: 'error', error: 'initialize: `timeout`' });
+    const codex = okState([FIVE_HOUR, WEEKLY], 'codex', { status: 'error', error: 'initialize:\n\n# `timeout` $(x)' });
     expect(statusBarTooltip(view({ claude: EMPTY, codex }, { claude: true }), NOW, t, formatDateTime)).toBe(
       [
         '**Claude** · Refreshing…',
@@ -66,7 +66,7 @@ describe('statusBarTooltip', () => {
         '- 5\\-hour limit: 78% left · Resets in 2h 15m \\(12\\-14 08:15\\)\n- Weekly limit: 42% left · Resets in 3d 12h \\(12\\-17 18:00\\)',
         'Last updated: 1m ago',
         '$(warning) **Error**: Could not read the usage\\.',
-        "`initialize: 'timeout'`",
+        'initialize: \\# \\`timeout\\` \\$\\(x\\)',
       ].join('\n\n'),
     );
   });
@@ -79,8 +79,30 @@ describe('statusBarTooltip', () => {
 });
 
 describe('escapeMarkdown', () => {
-  it('escapes formatting characters', () => {
-    expect(escapeMarkdown('a*b_[c](d) <e> `f`')).toBe('a\\*b\\_\\[c\\]\\(d\\) \\<e\\> \\`f\\`');
+  it('escapes formatting characters and theme icons', () => {
+    expect(escapeMarkdown('a*b_[c](d) <e> `f` $(g)')).toBe('a\\*b\\_\\[c\\]\\(d\\) \\<e\\> \\`f\\` \\$\\(g\\)');
+  });
+
+  it('puts the text on one line', () => {
+    expect(escapeMarkdown('a\n\n  b')).toBe('a b');
+  });
+});
+
+describe('nextTextChangeMs', () => {
+  it('is the next reset of a main window or the time the values become stale', () => {
+    const codex = okState([usageWindow({ resetsAtMs: NOW + 5 * MINUTE }), WEEKLY]);
+    expect(nextTextChangeMs(view({ codex }), NOW)).toBe(NOW + 5 * MINUTE);
+    // observed a minute ago: stale 14 minutes from now.
+    expect(nextTextChangeMs(view({ codex }), NOW + 10 * MINUTE)).toBe(NOW + 14 * MINUTE + 1);
+  });
+
+  it('ignores the past and the windows of other buckets', () => {
+    const codex = okState([
+      usageWindow({ resetsAtMs: NOW - MINUTE }),
+      usageWindow({ bucket: { id: 'spark', name: null }, resetsAtMs: NOW + MINUTE }),
+    ]);
+    expect(nextTextChangeMs(view({ codex }), NOW)).toBe(NOW + 14 * MINUTE + 1);
+    expect(nextTextChangeMs(view({}), NOW)).toBeNull();
   });
 });
 

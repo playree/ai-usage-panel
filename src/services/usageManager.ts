@@ -54,12 +54,19 @@ export class UsageManager {
     return { dispose: () => this.listeners.delete(listener) };
   }
 
-  /** Wraps the run of a provider's scheduler, so that the views show while it reads. */
+  /**
+   * Wraps the run of a provider's scheduler, so that the views show while it reads.
+   *
+   * @param shows Whether a run is shown: a run that only checks whether the automatic refresh may go on (Claude while it
+   * is stopped) is not, so that the views do not flicker at every interval.
+   */
   track(
     provider: Provider,
     run: (trigger: RefreshTrigger) => Promise<RefreshOutcome>,
+    shows: (trigger: RefreshTrigger) => boolean = () => true,
   ): (trigger: RefreshTrigger) => Promise<RefreshOutcome> {
     return async (trigger) => {
+      if (!shows(trigger)) return run(trigger);
       this.running[provider]++;
       this.fire();
       try {

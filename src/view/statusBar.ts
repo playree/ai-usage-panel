@@ -41,9 +41,36 @@ export function statusBarText(
   return providers.map((provider) => providerStatusText(provider, view.states[provider], nowMs, staleAfterMs)).join('  ');
 }
 
-/** Escapes the characters that Markdown would read as formatting. */
+/**
+ * Escapes the characters that Markdown would read as formatting (and `$`, of a theme icon such as `$(warning)`), and
+ * puts the text on one line.
+ */
 export function escapeMarkdown(text: string): string {
-  return text.replace(/[\\`*_{}[\]()#+\-.!|<>~]/g, '\\$&');
+  return text.replace(/\s+/g, ' ').replace(/[\\`*_{}[\]()#+\-.!|<>~$]/g, '\\$&');
+}
+
+/**
+ * When the text of the status bar changes next without a new state: when a main window is reset (it then shows —) or
+ * when the values become stale (~). Null when neither is ahead.
+ */
+export function nextTextChangeMs(
+  view: UsageView,
+  nowMs: number,
+  staleAfterMs: number = DEFAULT_STALE_AFTER_MS,
+  providers: readonly Provider[] = PROVIDERS,
+): number | null {
+  const times: number[] = [];
+  for (const provider of providers) {
+    const state = view.states[provider];
+    if (state.snapshot === null) continue;
+    times.push(state.snapshot.observedAtMs + staleAfterMs + 1);
+    for (const kind of ['fiveHour', 'weekly'] as const) {
+      const resetsAtMs = mainWindow(state, kind)?.resetsAtMs;
+      if (resetsAtMs !== null && resetsAtMs !== undefined) times.push(resetsAtMs);
+    }
+  }
+  const ahead = times.filter((time) => time > nowMs);
+  return ahead.length === 0 ? null : Math.min(...ahead);
 }
 
 /** One line of a window, such as "5-hour limit: 78% left · Resets in 2h 15m (12/14 15:30)". */
@@ -89,7 +116,7 @@ function providerTooltip(
   const notice = providerNotice(provider, state, t);
   if (notice !== null) {
     parts.push(`$(warning) **${escapeMarkdown(notice.label)}**: ${escapeMarkdown(notice.message)}`);
-    if (notice.detail !== '') parts.push(`\`${notice.detail.replace(/`/g, "'")}\``);
+    if (notice.detail !== '') parts.push(escapeMarkdown(notice.detail));
   }
   return parts.join('\n\n');
 }

@@ -37,6 +37,11 @@ describe('displayWindows', () => {
     expect(windows).toEqual([FIVE_HOUR, WEEKLY, spark]);
   });
 
+  it('does not show a second main window of the same kind', () => {
+    const second = usageWindow({ id: 'codex:other', usedPercent: 90 });
+    expect(displayWindows('codex', okState([FIVE_HOUR, WEEKLY, second]))).toEqual([FIVE_HOUR, WEEKLY]);
+  });
+
   it('shows the main windows as unknown when they were not read', () => {
     const windows = displayWindows('claude', EMPTY);
     expect(windows.map(({ kind, usedPercent, resetsAtMs }) => ({ kind, usedPercent, resetsAtMs }))).toEqual([

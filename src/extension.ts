@@ -118,7 +118,11 @@ export function activate(context: vscode.ExtensionContext): void {
   const codexScheduler = new RefreshScheduler(manager.track('codex', () => codex.refreshOutcome()), interval());
   // An automatic refresh of Claude does not run while it is stopped (see ClaudeProvider): only a manual one resumes it.
   const claudeScheduler = new RefreshScheduler(
-    manager.track('claude', (trigger) => claude.refreshOutcome(trigger)),
+    manager.track(
+      'claude',
+      (trigger) => claude.refreshOutcome(trigger),
+      (trigger) => trigger === 'manual' || claude.currentState.autoRefreshStopped !== true,
+    ),
     interval(),
   );
   const stop = (): Promise<void> => {

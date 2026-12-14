@@ -47,7 +47,10 @@ export function displayWindows(provider: Provider, state: ProviderState): UsageW
         resetsAtMs: null,
       },
   );
-  const others = (state.snapshot?.windows ?? []).filter((window) => !main.includes(window));
+  // A second main window of the same kind (never sent so far) is not shown as a row of its own.
+  const others = (state.snapshot?.windows ?? []).filter(
+    (window) => !main.includes(window) && (window.bucket !== null || window.kind === 'other'),
+  );
   return [...main, ...others];
 }
 

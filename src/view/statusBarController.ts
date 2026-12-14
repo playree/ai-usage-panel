@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import type { UsageManager } from '../services/usageManager';
-import { statusBarText, statusBarTooltip } from './statusBar';
+import { nextTextChangeMs, statusBarText, statusBarTooltip } from './statusBar';
 
 const MINUTE_MS = 60_000;
 export const STATUS_BAR_ENABLED = 'statusBar.enabled';
@@ -17,8 +17,8 @@ export function dateTimeFormatter(language: string): (ms: number) => string {
 }
 
 /**
- * The status bar item. It is updated when a state changes and every minute (for the stale values, the windows that
- * were reset and the times in the tooltip), and shown only while `aiUsagePanel.statusBar.enabled` is on.
+ * The status bar item. It is updated when a state changes, when a window is reset or the values become stale, and at
+ * least every minute (for the times in the tooltip). It is shown only while `aiUsagePanel.statusBar.enabled` is on.
  */
 export class StatusBarController implements vscode.Disposable {
   private readonly item: vscode.StatusBarItem;
@@ -57,7 +57,6 @@ export class StatusBarController implements vscode.Disposable {
     if (this.enabled) {
       this.update();
       this.item.show();
-      if (this.timer === undefined) this.timer = setInterval(() => this.update(), MINUTE_MS);
     } else {
       this.stopTimer();
       this.item.hide();
@@ -65,7 +64,7 @@ export class StatusBarController implements vscode.Disposable {
   }
 
   private stopTimer(): void {
-    if (this.timer !== undefined) clearInterval(this.timer);
+    if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
   }
 
@@ -79,5 +78,8 @@ export class StatusBarController implements vscode.Disposable {
     const tooltip = new vscode.MarkdownString(statusBarTooltip(view, now, vscode.l10n.t, this.formatDateTime));
     tooltip.supportThemeIcons = true;
     this.item.tooltip = tooltip;
+    this.stopTimer();
+    const next = nextTextChangeMs(view, now);
+    this.timer = setTimeout(() => this.update(), Math.max(0, Math.min(MINUTE_MS, next === null ? MINUTE_MS : next - now)));
   }
 }
