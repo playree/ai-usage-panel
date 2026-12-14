@@ -1,0 +1,6 @@
+allowBuilds:
+  '@vscode/vsce-sign': true
+  esbuild: true
+overrides:
+  # vsce は ^10.2.6 だが、GHSA-cf2h-pxjq-68xw・GHSA-c859-jr93-m5j4・GHSA-hqmv-qgp3-jx75 は 11.0.8 で解消する。
+  '@vscode/vsce>minimatch': ^11.0.8
