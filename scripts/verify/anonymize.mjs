@@ -12,40 +12,7 @@
 // guarantee.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, userInfo } from 'node:os';
-
-/** Placeholders by key (compared in lower case). Keys of objects are replaced as a whole. */
-const SENSITIVE_KEYS = new Map(
-  Object.entries({
-    email: '<email>',
-    accountid: '<account-id>',
-    chatgptaccountid: '<account-id>',
-    userid: '<user-id>',
-    workspacename: '<workspace-name>',
-    installationid: '<installation-id>',
-    servername: '<server-name>',
-    environmentid: '<environment-id>',
-    codexhome: '<codex-home>',
-    session_id: '<session-id>',
-    session_name: '<session-name>',
-    prompt_id: '<prompt-id>',
-    transcript_path: '/home/user/.claude/projects/project/session.jsonl',
-    cwd: '/home/user/project',
-    current_dir: '/home/user/project',
-    project_dir: '/home/user/project',
-    original_cwd: '/home/user/project',
-    scratchpad_dir: '<scratchpad-dir>',
-    scratchpad_path: '<scratchpad-dir>',
-    memory_paths: '<memory-path>',
-    additional_directories: '/home/user/other',
-    messaging_socket_path: '<socket-path>',
-    credential_expires_at: '<credential-expires-at>',
-    added_dirs: '/home/user/other',
-    git_worktree: '<worktree>',
-    repo: '<repo>',
-    pr: '<pr>',
-    worktree: '<worktree>',
-  }),
-);
+import { SENSITIVE_KEYS } from './sensitive-keys.mjs';
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;

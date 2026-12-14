@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { SENSITIVE_KEYS } from '../scripts/verify/sensitive-keys.mjs';
 
 // The fixtures come from real responses (AIUP-2): make sure no identifier slipped through
 // scripts/verify/anonymize.mjs.
@@ -14,49 +15,11 @@ function listJson(dir: string): string[] {
   });
 }
 
-/** Identifying keys (in lower case) and the only values they may hold. */
-const IDENTIFYING_KEYS = new Set([
-  'email',
-  'accountid',
-  'chatgptaccountid',
-  'userid',
-  'workspacename',
-  'installationid',
-  'servername',
-  'environmentid',
-  'session_id',
-  'session_name',
-  'prompt_id',
-  'transcript_path',
-  'cwd',
-  'current_dir',
-  'project_dir',
-  'original_cwd',
-  'scratchpad_dir',
-  'added_dirs',
-  'scratchpad_path',
-  'memory_paths',
-  'additional_directories',
-  'messaging_socket_path',
-  'credential_expires_at',
-  'codexhome',
-  'git_worktree',
-  'repo',
-  'pr',
-  'worktree',
-]);
-
-/** The fixed paths that scripts/verify/anonymize.mjs writes. Any other path may hold a real project name. */
-const PLACEHOLDER_PATHS = new Set([
-  '/home/user/project',
-  '/home/user/other',
-  '/home/user/.claude/projects/project/session.jsonl',
-]);
-
-function isPlaceholder(value: unknown): boolean {
+/** The value that anonymize.mjs writes for a key: null, the placeholder, or an array of placeholders. */
+function isPlaceholderFor(value: unknown, placeholder: string): boolean {
   if (value === null) return true;
-  if (Array.isArray(value)) return value.every(isPlaceholder);
-  return typeof value === 'string' && (/^<[a-z-]+>$/.test(value) || PLACEHOLDER_PATHS.has(value));
+  if (Array.isArray(value)) return value.every((item) => isPlaceholderFor(item, placeholder));
+  return value === placeholder;
 }
 
 function collect(value: unknown, path: string, found: string[]): void {
@@ -64,7 +27,8 @@ function collect(value: unknown, path: string, found: string[]): void {
     value.forEach((item, index) => collect(item, `${path}[${index}]`, found));
   } else if (value !== null && typeof value === 'object') {
     for (const [key, item] of Object.entries(value)) {
-      if (IDENTIFYING_KEYS.has(key.toLowerCase()) && !isPlaceholder(item)) found.push(`${path}.${key}`);
+      const placeholder = SENSITIVE_KEYS.get(key.toLowerCase());
+      if (placeholder !== undefined && !isPlaceholderFor(item, placeholder)) found.push(`${path}.${key}`);
       collect(item, `${path}.${key}`, found);
     }
   }

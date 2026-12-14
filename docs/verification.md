@@ -212,6 +212,6 @@ claude -p /usage --output-format stream-json --verbose --no-session-persistence 
 ## サンプルと検証用スクリプト
 
 - 匿名化した応答: [test/fixtures/codex/](../test/fixtures/codex/)、[test/fixtures/claude/](../test/fixtures/claude/)。Codex は JSON-RPC のメッセージ全体（`id` と `result` または `error`）を 1 ファイルずつ、Claude の `/usage` は stream-json の行（JSONL）を置いている。`/usage` の文章のうち、使用状況の分析（「What's contributing to your usage?」以降）は削った。
-- [scripts/verify/anonymize.mjs](../scripts/verify/anonymize.mjs): JSON と JSONL に対応する。識別子のキー（メールアドレス・アカウント・ユーザー・セッション・パスなど）の値を置き換え、ほかの文字列に含まれるメールアドレス・UUID・ホームディレクトリ・ユーザー名・ホスト名も置き換える。出力は目で確認してからコミットする。
-- [test/fixtures.test.ts](../test/fixtures.test.ts): `test/fixtures/` のすべての JSON・JSONL に、メールアドレス・UUID（すべて 0 のものを除く）・`/home/user` 以外のホームのパス（macOS・Windows の形を含む）・`/tmp` のパス・識別子のキーの実値がないことを検査する。
+- [scripts/verify/anonymize.mjs](../scripts/verify/anonymize.mjs): JSON と JSONL に対応する。識別子のキー（メールアドレス・アカウント・ユーザー・セッション・パスなど。一覧とプレースホルダーは [scripts/verify/sensitive-keys.mjs](../scripts/verify/sensitive-keys.mjs)）の値を置き換え、ほかの文字列に含まれるメールアドレス・UUID・ホームディレクトリ・ユーザー名・ホスト名も置き換える。出力は目で確認してからコミットする。
+- [test/fixtures.test.ts](../test/fixtures.test.ts): `test/fixtures/` のすべての JSON・JSONL に、メールアドレス・UUID（すべて 0 のものを除く）・`/home/user` 以外のホームのパス（macOS・Windows の形を含む）・`/tmp` のパスがないこと、識別子のキーの値がキーごとに決まったプレースホルダー（`sensitive-keys.mjs`）か null であることを検査する。
 - 生のキャプチャ（識別子を含む）はリポジトリの外に保存する。Linux では実行ユーザーだけが読み書きできる権限で新規ファイルを作る。`--out` には存在しないファイル名を指定する。
