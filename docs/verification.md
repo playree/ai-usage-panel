@@ -13,7 +13,7 @@ AIUP-2。公式の仕組みだけで Claude Code と Codex の利用枠を取得
 | Claude: VS Code 拡張版の StatusLine で `rate_limits` を受け取れるか | **受け取れない。拡張版は StatusLine のコマンドを実行しない** |
 | Claude: StatusLine で利用枠が減らないか | 減らない（コマンドは 3 回実行されたが、API の要求はプロンプトの 1 回だけ） |
 | Claude: `claude -p /usage` で取得できるか | **取得できる。** stream-json の `usage_report.rate_limits` に構造化された値が入る。パネルを使っていても拡張から取得できる |
-| Claude: `/usage` で利用枠が減らないか | 減らない（ローカルのコマンドとして処理され、`num_turns: 0`・`total_cost_usd: 0`） |
+| Claude: `/usage` で利用枠が減らないか | 検証した Linux と CLI バージョンでは減らなかった（`num_turns: 0`・`total_cost_usd: 0`）。定期実行の採用条件は後述 |
 | Windows・macOS | **未検証**（今回は Linux だけを検証する方針。Windows は別チケットで行う） |
 
 ## 環境
@@ -84,7 +84,7 @@ CODEX_HOME=<そのディレクトリ> node scripts/verify/codex-app-server-probe
 
 ### 起動するディレクトリ
 
-app-server は起動したディレクトリの `.codex/config.toml` を読みにいく。信頼していないプロジェクトでは読み込みを止めて `configWarning` を出す。ワークスペースと関係のないディレクトリで起動すると `configWarning` は出なかった。
+app-server は起動したディレクトリの `.codex/config.toml` を読みにいく。信頼していないプロジェクトでは読み込みを止めて `configWarning` を出す。ワークスペースと関係のないディレクトリで起動すると `configWarning` は出なかった。検証スクリプトは再実行時もワークスペースの設定を読み込まないよう、新規の一時ディレクトリで app-server を起動し、終了後に削除する。
 
 ## Claude Code（StatusLine）
 
@@ -142,7 +142,7 @@ claude -p /usage --output-format stream-json --verbose --no-session-persistence 
 ```
 
 - `--no-session-persistence`: セッションのファイルを残さない（実行の前後で `~/.claude/projects` の JSONL の数は変わらなかった）。
-- `--safe-mode`: フック・MCP サーバー・プラグインなどを無効にする。付けないと、ユーザーの SessionStart フックが動いた（stream-json に `hook_started` が出た）。付けると出なかった。認証はそのまま使える。
+- `--safe-mode`: ユーザーのフック・MCP サーバー・プラグインなどを無効にする。付けないと、ユーザーの SessionStart フックが動いた（stream-json に `hook_started` が出た）。付けると出なかった。認証はそのまま使える。管理者が設定した一部の構成は引き続き適用される。[Claude Code CLI リファレンス](https://code.claude.com/docs/en/cli-reference)
 - `--bare` は OAuth を読まなくなるので、サブスクリプションの `/usage` には使えない。
 - 実行は約 1 秒。
 
@@ -202,11 +202,11 @@ claude -p /usage --output-format stream-json --verbose --no-session-persistence 
 
 ### AIUP-5・AIUP-6（Claude）
 
-- **Claude の取得元は StatusLine ではなく `claude -p /usage` にする。** StatusLine では、VS Code 拡張版を使っている間は値が取れない。`/usage` なら、どちらを使っていても拡張から定期的にも手動でも取得できる。`~/.claude/settings.json` を変更する必要もなくなる（AIUP-6 が不要になる）。
-- `claude` は shell を介さずに、ワークスペースの外を作業ディレクトリにして、`-p /usage --output-format stream-json --verbose --no-session-persistence --safe-mode` で起動する。
-- **利用枠を消費しないことを毎回確かめる。** result の `local_command` が `usage`、`num_turns` が 0、`total_cost_usd` が 0 のすべてを満たさなければ（1 つでも外れたら）失敗として扱い、自動更新を止める。
+- `claude -p /usage` は、VS Code 拡張のパネルを使う利用者にも対応できる取得元の候補。採用できれば `~/.claude/settings.json` の変更は不要になる。
+- 検証時は shell を介さず、ワークスペースの外を作業ディレクトリにして、`-p /usage --output-format stream-json --verbose --no-session-persistence --safe-mode` で起動した。
+- **定期実行の採用条件は、通常のプロンプトへのフォールバックを起動前に防げること。** 検証結果は Linux の Claude Code 2.1.346 で観測した挙動に限る。終了コードと result の `local_command: "usage"`、`num_turns: 0`、`total_cost_usd: 0` は実行後に確認できる項目であり、その実行で既に発生した利用枠の消費は防げない。フォールバックを防ぐ方法が確認できるまでは定期実行を採用しない。
 - `usage_report.rate_limits.limits` を厳格に検証する。`kind` が `session` なら 5 時間枠、`weekly_all` なら週間枠。それ以外は別の枠として保持し、合算しない。形が合わなければ不明とし、文章の解析で補わない。
-- 定期更新の間隔は Codex と同じ考え方にし（既定 300 秒・最小 60 秒）、失敗したらバックオフする。
+- 定期実行の採用条件を満たした場合、定期更新の間隔は Codex と同じ考え方にし（既定 300 秒・最小 60 秒）、失敗したらバックオフする。
 - stream-json には `session_id`・`cwd`・メモリのパスなども入るので、生の出力をログに出さない。
 
 ## サンプルと検証用スクリプト
@@ -214,4 +214,4 @@ claude -p /usage --output-format stream-json --verbose --no-session-persistence 
 - 匿名化した応答: [test/fixtures/codex/](../test/fixtures/codex/)、[test/fixtures/claude/](../test/fixtures/claude/)。Codex は JSON-RPC のメッセージ全体（`id` と `result` または `error`）を 1 ファイルずつ、Claude の `/usage` は stream-json の行（JSONL）を置いている。`/usage` の文章のうち、使用状況の分析（「What's contributing to your usage?」以降）は削った。
 - [scripts/verify/anonymize.mjs](../scripts/verify/anonymize.mjs): JSON と JSONL に対応する。識別子のキー（メールアドレス・アカウント・ユーザー・セッション・パスなど）の値を置き換え、ほかの文字列に含まれるメールアドレス・UUID・ホームディレクトリ・ユーザー名・ホスト名も置き換える。出力は目で確認してからコミットする。
 - [test/fixtures.test.ts](../test/fixtures.test.ts): `test/fixtures/` のすべての JSON・JSONL に、メールアドレス・UUID（すべて 0 のものを除く）・`/home/user` 以外のホームのパス（macOS・Windows の形を含む）・`/tmp` のパス・識別子のキーの実値がないことを検査する。
-- 生のキャプチャ（識別子を含む）は、リポジトリに入れない。
+- 生のキャプチャ（識別子を含む）はリポジトリの外に保存する。Linux では実行ユーザーだけが読み書きできる権限で新規ファイルを作る。`--out` には存在しないファイル名を指定する。

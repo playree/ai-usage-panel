@@ -44,7 +44,7 @@ async function main() {
     parseError = String(error);
   }
   if (outDir) {
-    mkdirSync(outDir, { recursive: true });
+    mkdirSync(outDir, { recursive: true, mode: 0o700 });
     const name = `${receivedAt.toISOString().replace(/[:.]/g, '-')}-${process.pid}.json`;
     const record = {
       receivedAt: receivedAt.toISOString(),
@@ -55,7 +55,7 @@ async function main() {
       parseError,
       input: parseError === null ? input : raw,
     };
-    writeFileSync(join(outDir, name), `${JSON.stringify(record, null, 2)}\n`);
+    writeFileSync(join(outDir, name), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
   }
   const limits =
     input !== null && typeof input === 'object'

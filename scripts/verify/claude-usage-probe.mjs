@@ -6,9 +6,9 @@
 //
 // Runs `claude -p /usage --output-format stream-json --verbose --no-session-persistence --safe-mode`
 // without a shell (a shell such as Git Bash could turn `/usage` into a path, which would then be
-// sent as a prompt). `/usage` is handled locally: the summary shows num_turns and total_cost_usd so
-// that a run which reached the model stands out. --out writes the raw stream (it holds the session
-// ID and local paths: keep it outside the repository and pass it through anonymize.mjs).
+// sent as a prompt). The summary shows whether /usage was handled locally after the run.
+// --out creates a new raw capture file (it holds the session ID and local paths: keep it
+// outside the repository and pass it through anonymize.mjs).
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -100,6 +100,11 @@ const summary = {
   rateLimits: report?.rate_limits ?? null,
 };
 
-if (options.out) writeFileSync(options.out, run.stdout);
+if (options.out) writeFileSync(options.out, run.stdout, { mode: 0o600, flag: 'wx' });
 process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
-if (!summary.consumedNothing || !summary.rateLimits) process.exitCode = 1;
+if (
+  run.code !== 0 || run.timedOut || result?.subtype !== 'success' || result.is_error !== false
+  || !summary.consumedNothing || !summary.rateLimits
+) {
+  process.exitCode = 1;
+}

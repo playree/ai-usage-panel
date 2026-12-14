@@ -6,11 +6,13 @@
 //     [--wait <seconds>] [--timeout <seconds>] [--out <file>]
 //
 // Sends only initialize, initialized, account/read and account/rateLimits/read: no thread is
-// started and no prompt is sent. --out writes the raw transcript (it holds the e-mail address and
-// the account ID: keep it outside the repository and pass it through anonymize.mjs). The summary
+// started and no prompt is sent. --out creates a new raw transcript file (it holds the e-mail address
+// and the account ID: keep it outside the repository and pass it through anonymize.mjs). The summary
 // printed to stdout holds no identifiers.
 import { spawn } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
 /** @param {string[]} argv */
@@ -52,7 +54,17 @@ const transcript = [];
 /** @param {'sent' | 'received' | 'stderr' | 'exit'} direction @param {unknown} message */
 const record = (direction, message) => transcript.push({ at: new Date().toISOString(), direction, message });
 
-const child = spawn(options.codex, ['app-server'], { stdio: ['pipe', 'pipe', 'pipe'] });
+const codex = basename(options.codex) === options.codex ? options.codex : resolve(options.codex);
+const cwd = mkdtempSync(join(tmpdir(), 'ai-usage-panel-codex-'));
+/** @type {import('node:child_process').ChildProcessWithoutNullStreams} */
+let child;
+try {
+  child = spawn(codex, ['app-server'], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+} catch (error) {
+  rmSync(cwd, { recursive: true, force: true });
+  throw error;
+}
+const closed = new Promise((resolve) => child.once('close', resolve));
 /** @type {Map<number, { resolve: (value: any) => void, timer: NodeJS.Timeout }>} */
 const pending = new Map();
 let nextId = 1;
@@ -186,6 +198,8 @@ try {
 } finally {
   child.stdin.end();
   child.kill();
+  await closed;
+  rmSync(cwd, { recursive: true, force: true });
 }
 
 summary.receivedNotifications = transcript
@@ -198,6 +212,9 @@ summary.sentMethods = transcript
   .map((entry) => /** @type {any} */ (entry.message).method);
 
 if (options.out) {
-  writeFileSync(options.out, `${JSON.stringify({ codex: options.codex, platform: process.platform, transcript }, null, 2)}\n`);
+  writeFileSync(options.out, `${JSON.stringify({ codex: options.codex, platform: process.platform, transcript }, null, 2)}\n`, {
+    mode: 0o600,
+    flag: 'wx',
+  });
 }
 process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
