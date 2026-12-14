@@ -88,8 +88,10 @@ export class JsonRpcClient {
     return this.closedWith !== null;
   }
 
-  /** Sends a request and resolves with its result. Rejects with RpcRequestError. */
-  request(method: string, params: unknown, timeoutMs: number): Promise<unknown> {
+  /** An optional result handler runs before the client reads the next message, including any notification. */
+  request<T>(method: string, params: unknown, timeoutMs: number, handleResult: (result: unknown) => T): Promise<T>;
+  request(method: string, params: unknown, timeoutMs: number): Promise<unknown>;
+  request(method: string, params: unknown, timeoutMs: number, handleResult?: (result: unknown) => unknown): Promise<unknown> {
     if (this.closedWith !== null) {
       return Promise.reject(new RpcRequestError('closed', method, null, this.closedWith.detail));
     }
@@ -98,7 +100,18 @@ export class JsonRpcClient {
       const timer = this.setTimer(() => {
         if (this.pending.delete(id)) reject(new RpcRequestError('timeout', method));
       }, timeoutMs);
-      this.pending.set(id, { method, resolve, reject, timer });
+      this.pending.set(id, {
+        method,
+        resolve: (result) => {
+          try {
+            resolve(handleResult === undefined ? result : handleResult(result));
+          } catch (error) {
+            reject(error);
+          }
+        },
+        reject,
+        timer,
+      });
       this.write({ method, id, params });
     });
   }

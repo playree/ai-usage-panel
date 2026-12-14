@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -35,7 +35,7 @@ let workDirectory: string;
 let harness: Harness | undefined;
 
 beforeEach(() => {
-  workDirectory = mkdtempSync(join(tmpdir(), 'ai-usage-panel-provider-test-'));
+  workDirectory = realpathSync(mkdtempSync(join(tmpdir(), 'ai-usage-panel-provider-test-')));
 });
 
 afterEach(async () => {
@@ -52,6 +52,8 @@ function createHarness(
     findExecutable?: () => Promise<ExecutableResult>;
     spawn?: SpawnAppServer;
     cached?: UsageSnapshot;
+    globalStorage?: string;
+    workspaceFolders?: string[];
   } = {},
 ): Harness {
   let mode = options.mode ?? 'ok';
@@ -71,7 +73,8 @@ function createHarness(
   };
   const provider = new CodexProvider({
     clientVersion: '0.0.0-test',
-    workDirectory,
+    globalStorage: options.globalStorage ?? workDirectory,
+    workspaceFolders: () => options.workspaceFolders ?? [],
     findExecutable: options.findExecutable ?? (async () => options.executable ?? FOUND),
     cache: {
       read: async () => options.cached ?? null,
@@ -144,6 +147,15 @@ describe('CodexProvider', () => {
     const pid = h.children[0].pid;
     await h.provider.dispose();
     await waitFor(() => !isAlive(pid));
+  });
+
+  it('waits for an already-stopping process on dispose after an RPC failure', async () => {
+    const h = createHarness({ mode: 'badJsonIgnoreSigterm' });
+    expect(await h.provider.refresh()).toMatchObject({ status: 'error', error: expect.stringContaining('invalid JSON') });
+    const pid = h.children[0].pid;
+    expect(isAlive(pid)).toBe(true);
+    await Promise.all([h.provider.dispose(), h.provider.dispose()]);
+    expect(isAlive(pid)).toBe(false);
   });
 
   it.each([
@@ -248,6 +260,40 @@ describe('CodexProvider', () => {
     const updated = h.provider.currentState.snapshot?.windows;
     expect(updated?.[0]).toMatchObject({ id: 'codex:primary', kind: 'fiveHour', usedPercent: 50, resetsAtMs: 1797230155000 });
     expect(updated?.[1]).toMatchObject({ id: 'codex:secondary', kind: 'weekly', usedPercent: 2, resetsAtMs: 1797756008000 });
+  });
+
+  it('applies a notification before a later read response in the same chunk', async () => {
+    const h = createHarness({ mode: 'notifyBeforeRead' });
+    await h.provider.refresh();
+    await h.provider.refresh();
+    expect(h.writes.map(({ windows }) => windows[0]?.usedPercent)).toEqual([2, 50, 2]);
+    expect(h.provider.currentState.snapshot?.windows[0]?.usedPercent).toBe(2);
+  });
+
+  it('ignores a new session notification until that session reads its limits', async () => {
+    const h = createHarness();
+    const signedIn = await h.provider.refresh();
+    await h.provider.restart();
+    h.setMode('notifyWhileSignedOut');
+    expect(await h.provider.refresh()).toMatchObject({ status: 'unauthenticated', snapshot: null });
+    expect(h.writes).toEqual([signedIn.snapshot]);
+  });
+
+  it('starts outside the workspace when global storage is inside it and removes its temporary directory', async () => {
+    const workspace = join(workDirectory, 'workspace');
+    mkdirSync(workspace);
+    const h = createHarness({ globalStorage: join(workspace, 'storage'), workspaceFolders: [workspace] });
+    expect((await h.provider.refresh()).status).toBe('ok');
+    const cwd = h.spawns[0].cwd as string;
+    expect(cwd).not.toContain(workspace);
+    await h.provider.dispose();
+    expect(() => realpathSync(cwd)).toThrow();
+  });
+
+  it('does not start app-server when neither working directory is outside the workspace', async () => {
+    const h = createHarness({ workspaceFolders: [workDirectory, tmpdir()] });
+    expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured' });
+    expect(h.spawns).toEqual([]);
   });
 
   it('shows the cached snapshot until the first refresh', async () => {

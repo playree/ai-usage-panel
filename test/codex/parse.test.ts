@@ -170,12 +170,20 @@ describe('parseRateLimits and toSnapshot', () => {
   });
 
   it('uses rateLimits when there is no rateLimitsByLimitId', () => {
-    for (const rateLimitsByLimitId of [undefined, null, {}]) {
+    for (const rateLimitsByLimitId of [undefined, null]) {
       const limits = parseRateLimits({ rateLimits: rateLimitSnapshot(null), rateLimitsByLimitId });
       expect(limits?.main?.id).toBe('codex');
       expect(limits?.main?.primary?.usedPercent).toBe(2);
       expect(limits?.others).toEqual([]);
     }
+  });
+
+  it('keeps the main limit unknown when the multi-bucket response contains only another bucket', () => {
+    const spark = rateLimitSnapshot('codex_spark', { limitName: 'Spark' });
+    const limits = parseRateLimits({ rateLimits: spark, rateLimitsByLimitId: { codex_spark: spark } });
+    expect(limits?.main).toBeNull();
+    expect(limits?.others.map(({ id }) => id)).toEqual(['codex_spark']);
+    expect(toSnapshot(limits as CodexLimits, OBSERVED_AT).windows.every(({ bucket }) => bucket?.id === 'codex_spark')).toBe(true);
   });
 
   it('keeps a missing window out and an unreadable value unknown', () => {
@@ -198,8 +206,7 @@ describe('parseRateLimits and toSnapshot', () => {
 
   it('drops a bucket whose ID cannot be read', () => {
     const limits = parseRateLimits({
-      rateLimits: rateLimitSnapshot('codex'),
-      rateLimitsByLimitId: { 'a b': rateLimitSnapshot('a b') },
+      rateLimitsByLimitId: { codex: rateLimitSnapshot('codex'), 'a b': rateLimitSnapshot('a b') },
     });
     expect(limits?.others).toEqual([]);
   });
@@ -207,6 +214,7 @@ describe('parseRateLimits and toSnapshot', () => {
   it.each([
     ['undefined', undefined],
     ['no limits', { rateLimits: null, rateLimitsByLimitId: null }],
+    ['empty multi-bucket response', { rateLimits: rateLimitSnapshot('codex'), rateLimitsByLimitId: {} }],
     ['not an object', []],
   ])('is null for %s', (_name, value) => {
     expect(parseRateLimits(value)).toBeNull();

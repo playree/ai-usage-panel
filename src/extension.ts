@@ -12,7 +12,7 @@ const SECTION = 'aiUsagePanel';
 const CODEX_EXECUTABLE_PATH = 'codex.executablePath';
 const REFRESH_INTERVAL_SECONDS = 'refreshIntervalSeconds';
 
-let codexProvider: CodexProvider | undefined;
+let stopCodex: (() => Promise<void>) | undefined;
 
 /** Whether the path is a file that this process may run. */
 async function isExecutableFile(file: string): Promise<boolean> {
@@ -43,7 +43,11 @@ export function activate(context: vscode.ExtensionContext): void {
   const cache = new UsageCache(defaultCacheDirectory());
   const codex = new CodexProvider({
     clientVersion: String(context.extension.packageJSON.version),
-    workDirectory: context.globalStorageUri.fsPath,
+    globalStorage: context.globalStorageUri.fsPath,
+    workspaceFolders: () =>
+      (vscode.workspace.workspaceFolders ?? [])
+        .filter(({ uri }) => uri.scheme === 'file' || uri.scheme === 'vscode-remote')
+        .map(({ uri }) => uri.fsPath),
     findExecutable: () =>
       findCodexExecutable({
         platform: process.platform,
@@ -54,8 +58,6 @@ export function activate(context: vscode.ExtensionContext): void {
     cache,
     log,
   });
-  codexProvider = codex;
-
   let lastKey = '';
   const logState = (state: ProviderState): void => {
     // The same values read again are not logged at every refresh.
@@ -69,10 +71,20 @@ export function activate(context: vscode.ExtensionContext): void {
     async () => ((await codex.refresh()).status === 'error' ? 'failure' : 'success'),
     refreshIntervalMs(vscode.workspace.getConfiguration(SECTION).get(REFRESH_INTERVAL_SECONDS)),
   );
-  context.subscriptions.push({ dispose: () => scheduler.dispose() }, { dispose: () => void codex.dispose() });
+  const stop = (): Promise<void> => {
+    scheduler.dispose();
+    return codex.dispose();
+  };
+  stopCodex = stop;
+  context.subscriptions.push({ dispose: () => void stop() });
+
+  const restart = (): void => {
+    void codex.restart().then(() => scheduler.refreshAgain());
+  };
 
   context.subscriptions.push(
     vscode.commands.registerCommand('aiUsagePanel.refresh', () => scheduler.refresh()),
+    vscode.workspace.onDidChangeWorkspaceFolders(restart),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration(`${SECTION}.${REFRESH_INTERVAL_SECONDS}`)) {
         scheduler.setIntervalMs(
@@ -80,7 +92,7 @@ export function activate(context: vscode.ExtensionContext): void {
         );
       }
       if (event.affectsConfiguration(`${SECTION}.${CODEX_EXECUTABLE_PATH}`)) {
-        void codex.restart().then(() => scheduler.refreshAgain());
+        restart();
       }
     }),
   );
@@ -93,7 +105,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
 /** Waits for the app-server process to exit, so that none is left after the extension stops or the window reloads. */
 export async function deactivate(): Promise<void> {
-  const provider = codexProvider;
-  codexProvider = undefined;
-  await provider?.dispose();
+  const stop = stopCodex;
+  stopCodex = undefined;
+  await stop?.();
 }

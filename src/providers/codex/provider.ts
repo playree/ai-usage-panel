@@ -1,9 +1,9 @@
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from 'node:child_process';
-import * as fsPromises from 'node:fs/promises';
 import type { ProviderState, UsageSnapshot } from '../../model';
 import type { ExecutableResult } from './executable';
 import { mergeRateLimitsUpdate, parseAccount, parseRateLimits, toSnapshot, type CodexLimits } from './parse';
 import { JsonRpcClient, RpcRequestError, type RpcNotification } from './rpc';
+import { prepareWorkDirectory, type WorkDirectory } from './workDirectory';
 
 /*
  * Reads the Codex rate limits from `codex app-server`, the local JSON-RPC server of the Codex CLI, started as a child
@@ -36,11 +36,8 @@ export type SpawnAppServer = (
 export type CodexProviderOptions = {
   /** The version of this extension, sent as `clientInfo.version`. */
   clientVersion: string;
-  /**
-   * The working directory of app-server: outside every workspace (the global storage of the extension), so that it
-   * does not read the `.codex/config.toml` of the folder that is open.
-   */
-  workDirectory: string;
+  globalStorage: string;
+  workspaceFolders: () => readonly string[];
   findExecutable: () => Promise<ExecutableResult>;
   cache: UsageCacheLike;
   log: Logger;
@@ -70,6 +67,8 @@ class RestartedError extends Error {}
 type Session = {
   child: ChildProcessWithoutNullStreams;
   client: JsonRpcClient;
+  workDirectory: WorkDirectory;
+  limits: CodexLimits | null;
   ready: Promise<void>;
   exited: Promise<void>;
   spawnErrorCode: string | null;
@@ -87,8 +86,8 @@ function isRunning(child: ChildProcessWithoutNullStreams): boolean {
 
 export class CodexProvider {
   private state: ProviderState = { status: 'unknown', snapshot: null, lastAttemptAtMs: null };
-  private limits: CodexLimits | null = null;
   private session: Session | null = null;
+  private stopping: Promise<void> | null = null;
   private readonly listeners = new Set<(state: ProviderState) => void>();
   private readonly stderr = { lines: 0, errors: 0, warnings: 0, tail: '' };
   /** Warnings about the setup, logged once until a read succeeds or the provider restarts. */
@@ -132,16 +131,29 @@ export class CodexProvider {
     const generation = this.generation;
     try {
       const session = await this.ensureSession(generation);
-      const account = parseAccount(await this.request(session, 'account/read', {}));
-      if (account === 'unauthenticated' || account === 'unsupported') {
-        return this.signedOut(account, attemptAtMs);
-      }
-      const result = await this.request(session, 'account/rateLimits/read', { excludeResetCreditDetails: true });
-      const limits = parseRateLimits(result);
-      if (limits === null) throw new RpcRequestError('protocol', 'account/rateLimits/read', null, 'unreadable result');
-      this.limits = limits;
-      this.loggedWarnings.clear();
-      return this.publish(limits, attemptAtMs);
+      if (generation !== this.generation || this.disposed) throw new RestartedError();
+      const account = await session.client.request(
+        'account/read',
+        {},
+        this.requestTimeoutMs,
+        (result) => {
+          const status = parseAccount(result);
+          return status === 'unauthenticated' || status === 'unsupported' ? this.signedOut(status, attemptAtMs) : null;
+        },
+      );
+      if (account !== null) return account;
+      return await session.client.request(
+        'account/rateLimits/read',
+        { excludeResetCreditDetails: true },
+        this.requestTimeoutMs,
+        (result) => {
+          const limits = parseRateLimits(result);
+          if (limits === null) throw new RpcRequestError('protocol', 'account/rateLimits/read', null, 'unreadable result');
+          session.limits = limits;
+          this.loggedWarnings.clear();
+          return this.publish(limits, attemptAtMs);
+        },
+      );
     } catch (error) {
       return this.fail(error, attemptAtMs, generation);
     } finally {
@@ -188,7 +200,6 @@ export class CodexProvider {
   private signedOut(status: 'unauthenticated' | 'unsupported', attemptAtMs: number): ProviderState {
     // A new sign-in is read by a new process.
     void this.stopSession();
-    this.limits = null;
     return this.setState({ status, snapshot: null, lastAttemptAtMs: attemptAtMs });
   }
 
@@ -205,12 +216,10 @@ export class CodexProvider {
     void this.stopSession();
     if (error instanceof NotConfiguredError) {
       this.warnOnce(`Codex: ${error.detail}`);
-      this.limits = null;
       return this.setState({ status: 'notConfigured', snapshot: null, lastAttemptAtMs: attemptAtMs });
     }
     if (spawnErrorCode !== null && NOT_RUNNABLE_CODES.has(spawnErrorCode)) {
       this.warnOnce(`Codex: the Codex CLI could not be started (${spawnErrorCode})`);
-      this.limits = null;
       return this.setState({ status: 'notConfigured', snapshot: null, lastAttemptAtMs: attemptAtMs });
     }
     if (
@@ -232,19 +241,16 @@ export class CodexProvider {
     });
   }
 
-  private request(session: Session, method: string, params: unknown): Promise<unknown> {
-    return session.client.request(method, params, this.requestTimeoutMs);
-  }
-
   private async ensureSession(generation: number): Promise<Session> {
-    if (this.session !== null && !this.session.client.closed) {
-      await this.session.ready;
-      return this.session;
+    const current = this.session;
+    if (current !== null && !current.client.closed) {
+      await current.ready;
+      return current;
     }
     await this.stopSession();
 
     const executable = await this.options.findExecutable();
-    if (generation !== this.generation) throw new RestartedError();
+    if (generation !== this.generation || this.disposed) throw new RestartedError();
     if (executable.ignoredSetting) {
       this.warnOnce('Codex: aiUsagePanel.codex.executablePath is not an absolute path and is ignored');
     }
@@ -261,27 +267,34 @@ export class CodexProvider {
       );
     }
 
-    await fsPromises.mkdir(this.options.workDirectory, { recursive: true });
-    if (generation !== this.generation || this.disposed) throw new RestartedError();
-    const session = this.startSession(executable.path);
+    const workDirectory = await prepareWorkDirectory(this.options.globalStorage, this.options.workspaceFolders());
+    if (workDirectory === null) throw new NotConfiguredError('no app-server working directory outside the workspace');
+    let session: Session;
+    try {
+      if (generation !== this.generation || this.disposed) throw new RestartedError();
+      session = this.startSession(executable.path, workDirectory);
+    } catch (error) {
+      await this.cleanupWorkDirectory(workDirectory);
+      throw error;
+    }
     this.session = session;
     await session.ready;
     return session;
   }
 
-  private startSession(command: string): Session {
+  private startSession(command: string, workDirectory: WorkDirectory): Session {
     const child = this.spawn(command, ['app-server'], {
-      cwd: this.options.workDirectory,
+      cwd: workDirectory.path,
       shell: false,
       windowsHide: true,
     });
     const session: Session = {
       child,
       client: new JsonRpcClient(child.stdout, child.stdin, {
-        // A notification can come in the same chunk as the response before it. It is applied after the code that
-        // awaits that response has run, so that it merges into the limits of that response.
-        onNotification: (notification) => setImmediate(() => this.onNotification(session, notification)),
+        onNotification: (notification) => this.onNotification(session, notification),
       }),
+      workDirectory,
+      limits: null,
       ready: Promise.resolve(),
       exited: new Promise((resolve) => {
         child.once('close', () => resolve());
@@ -308,10 +321,14 @@ export class CodexProvider {
     child.stdin.on('error', () => undefined);
 
     session.ready = (async () => {
-      await this.request(session, 'initialize', {
-        clientInfo: { name: 'ai-usage-panel', title: 'AI Usage Panel', version: this.options.clientVersion },
-        capabilities: null,
-      });
+      await session.client.request(
+        'initialize',
+        {
+          clientInfo: { name: 'ai-usage-panel', title: 'AI Usage Panel', version: this.options.clientVersion },
+          capabilities: null,
+        },
+        this.requestTimeoutMs,
+      );
       session.client.notify('initialized');
     })();
     // The caller awaits ready; this only keeps a failure that nobody awaits from being reported as unhandled.
@@ -321,11 +338,9 @@ export class CodexProvider {
 
   private onNotification(session: Session, notification: RpcNotification): void {
     if (session !== this.session || this.disposed || notification.method !== 'account/rateLimits/updated') return;
-    // Not needed for the limits to be shown: refreshes read them anyway. Merged only into a successful read of this
-    // sign-in (the limits are cleared when it signs out or fails to read them).
-    const merged = mergeRateLimitsUpdate(this.limits, notification.params);
-    if (merged === null || merged === this.limits) return;
-    this.limits = merged;
+    const merged = mergeRateLimitsUpdate(session.limits, notification.params);
+    if (merged === null || merged === session.limits) return;
+    session.limits = merged;
     this.options.log.trace('Codex: rate limits updated by app-server');
     void this.publish(merged, null);
   }
@@ -350,11 +365,34 @@ export class CodexProvider {
     this.stderr.lines = this.stderr.errors = this.stderr.warnings = 0;
   }
 
-  private async stopSession(): Promise<void> {
+  private stopSession(): Promise<void> {
     const session = this.session;
-    if (session === null) return;
+    if (session === null) return this.stopping ?? Promise.resolve();
     this.session = null;
+    this.stopping = this.shutdownSession(session).finally(() => {
+      this.stopping = null;
+    });
+    return this.stopping;
+  }
+
+  private async shutdownSession(session: Session): Promise<void> {
     session.client.close('closed', 'stopped');
+    try {
+      await this.waitForExit(session);
+    } finally {
+      await this.cleanupWorkDirectory(session.workDirectory);
+    }
+  }
+
+  private async cleanupWorkDirectory(workDirectory: WorkDirectory): Promise<void> {
+    try {
+      await workDirectory.cleanup?.();
+    } catch {
+      this.options.log.warn('Codex: could not remove the temporary app-server working directory');
+    }
+  }
+
+  private async waitForExit(session: Session): Promise<void> {
     const { child } = session;
     child.stdin.end();
     if (!isRunning(child)) return;
