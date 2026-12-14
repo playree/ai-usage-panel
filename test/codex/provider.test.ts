@@ -46,7 +46,13 @@ afterEach(async () => {
 });
 
 function createHarness(
-  options: { mode?: string; executable?: ExecutableResult; spawn?: SpawnAppServer; cached?: UsageSnapshot } = {},
+  options: {
+    mode?: string;
+    executable?: ExecutableResult;
+    findExecutable?: () => Promise<ExecutableResult>;
+    spawn?: SpawnAppServer;
+    cached?: UsageSnapshot;
+  } = {},
 ): Harness {
   let mode = options.mode ?? 'ok';
   const children: ChildProcessWithoutNullStreams[] = [];
@@ -66,7 +72,7 @@ function createHarness(
   const provider = new CodexProvider({
     clientVersion: '0.0.0-test',
     workDirectory,
-    findExecutable: async () => options.executable ?? FOUND,
+    findExecutable: options.findExecutable ?? (async () => options.executable ?? FOUND),
     cache: {
       read: async () => options.cached ?? null,
       write: async (snapshot) => {
@@ -165,6 +171,31 @@ describe('CodexProvider', () => {
     const h = createHarness({ executable });
     expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured', snapshot: null });
     expect(h.spawns).toEqual([]);
+  });
+
+  it('logs a setup warning once until a read succeeds', async () => {
+    const h = createHarness({ executable: { kind: 'notFound', source: 'path', ignoredSetting: true } });
+    await h.provider.refresh();
+    await h.provider.refresh();
+    expect(h.logs.filter((line) => line.includes('not found on PATH'))).toHaveLength(1);
+    expect(h.logs.filter((line) => line.includes('is ignored'))).toHaveLength(1);
+  });
+
+  it('drops a refresh overtaken by restart and does not count it as a failure', async () => {
+    let release: (result: ExecutableResult) => void = () => undefined;
+    const executables: Array<Promise<ExecutableResult>> = [
+      new Promise((resolve) => (release = resolve)),
+      Promise.resolve({ kind: 'found', path: '/new/codex', source: 'setting', ignoredSetting: false }),
+    ];
+    const h = createHarness({ findExecutable: () => executables.shift() ?? Promise.resolve(FOUND) });
+    const overtaken = h.provider.refresh();
+    await h.provider.restart();
+    release(FOUND);
+    expect((await overtaken).status).toBe('unknown');
+    expect(h.spawns).toEqual([]);
+
+    expect((await h.provider.refresh()).status).toBe('ok');
+    expect(h.spawns.map((entry) => entry.command)).toEqual(['/new/codex']);
   });
 
   it('is not configured when the executable cannot be started', async () => {

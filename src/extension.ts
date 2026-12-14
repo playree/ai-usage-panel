@@ -6,7 +6,7 @@ import { findCodexExecutable } from './providers/codex/executable';
 import { CodexProvider } from './providers/codex/provider';
 import { defaultCacheDirectory, UsageCache } from './services/cache';
 import { RefreshScheduler, refreshIntervalMs } from './services/scheduler';
-import { summarizeState } from './summary';
+import { stateKey, summarizeState } from './summary';
 
 const SECTION = 'aiUsagePanel';
 const CODEX_EXECUTABLE_PATH = 'codex.executablePath';
@@ -56,12 +56,12 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   codexProvider = codex;
 
-  let lastSummary = '';
+  let lastKey = '';
   const logState = (state: ProviderState): void => {
-    const summary = summarizeState(state, Date.now());
     // The same values read again are not logged at every refresh.
-    if (summary !== lastSummary) log.info(`Codex: ${summary}`);
-    lastSummary = summary;
+    const key = stateKey(state);
+    if (key !== lastKey) log.info(`Codex: ${summarizeState(state, Date.now())}`);
+    lastKey = key;
   };
   context.subscriptions.push(codex.onDidChangeState(logState));
 
@@ -80,7 +80,7 @@ export function activate(context: vscode.ExtensionContext): void {
         );
       }
       if (event.affectsConfiguration(`${SECTION}.${CODEX_EXECUTABLE_PATH}`)) {
-        void codex.restart().then(() => scheduler.refresh());
+        void codex.restart().then(() => scheduler.refreshAgain());
       }
     }),
   );

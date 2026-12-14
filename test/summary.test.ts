@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProviderState, UsageWindow } from '../src/model';
-import { summarizeState } from '../src/summary';
+import { stateKey, summarizeState } from '../src/summary';
 
 const NOW = Date.UTC(2026, 11, 14, 6, 0);
 const HOUR = 3_600_000;
@@ -40,5 +40,20 @@ describe('summarizeState', () => {
     expect(summarizeState(state([window({})], { status: 'error', error: 'initialize: timeout' }), NOW)).toBe(
       'error [initialize: timeout]: 5-hour 98% left (resets in 2h 0m)',
     );
+  });
+});
+
+describe('stateKey', () => {
+  it('does not change with the time alone', () => {
+    const a = state([window({})]);
+    expect(stateKey(a)).toBe(stateKey({ ...a, lastAttemptAtMs: NOW + HOUR }));
+    expect(summarizeState(a, NOW)).not.toBe(summarizeState(a, NOW + HOUR));
+  });
+
+  it('changes with the values and the status', () => {
+    const a = state([window({})]);
+    expect(stateKey(a)).not.toBe(stateKey(state([window({ usedPercent: 3 })])));
+    expect(stateKey(a)).not.toBe(stateKey(state([window({ resetsAtMs: NOW + 3 * HOUR })])));
+    expect(stateKey(a)).not.toBe(stateKey({ ...a, status: 'error', error: 'x' }));
   });
 });

@@ -124,6 +124,20 @@ describe('RefreshScheduler', () => {
     s.dispose();
   });
 
+  it('refreshes again after the refresh that is running', async () => {
+    let finish: (outcome: RefreshOutcome) => void = () => undefined;
+    const run = vi.fn(() => new Promise<RefreshOutcome>((resolve) => (finish = resolve)));
+    const s = new RefreshScheduler(run, 5 * MINUTE);
+    void s.refresh();
+    const again = s.refreshAgain();
+    expect(run).toHaveBeenCalledTimes(1);
+    finish('success');
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    finish('success');
+    await again;
+    s.dispose();
+  });
+
   it('applies a new interval from now', async () => {
     const { run, scheduler: s } = scheduler([]);
     await s.refresh();

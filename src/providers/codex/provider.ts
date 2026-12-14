@@ -64,6 +64,9 @@ class NotConfiguredError extends Error {
   }
 }
 
+/** The refresh was overtaken by restart(): its result is dropped. */
+class RestartedError extends Error {}
+
 type Session = {
   child: ChildProcessWithoutNullStreams;
   client: JsonRpcClient;
@@ -87,7 +90,11 @@ export class CodexProvider {
   private limits: CodexLimits | null = null;
   private session: Session | null = null;
   private readonly listeners = new Set<(state: ProviderState) => void>();
-  private readonly stderr = { lines: 0, errors: 0, warnings: 0 };
+  private readonly stderr = { lines: 0, errors: 0, warnings: 0, tail: '' };
+  /** Warnings about the setup, logged once until a read succeeds or the provider restarts. */
+  private readonly loggedWarnings = new Set<string>();
+  /** Increased by restart(), so that a refresh that started before it does not keep or report the old process. */
+  private generation = 0;
   private disposed = false;
   private readonly spawn: SpawnAppServer;
   private readonly now: () => number;
@@ -122,8 +129,9 @@ export class CodexProvider {
   async refresh(): Promise<ProviderState> {
     if (this.disposed) return this.state;
     const attemptAtMs = this.now();
+    const generation = this.generation;
     try {
-      const session = await this.ensureSession();
+      const session = await this.ensureSession(generation);
       const account = parseAccount(await this.request(session, 'account/read', {}));
       if (account === 'unauthenticated' || account === 'unsupported') {
         return this.signedOut(account, attemptAtMs);
@@ -132,16 +140,22 @@ export class CodexProvider {
       const limits = parseRateLimits(result);
       if (limits === null) throw new RpcRequestError('protocol', 'account/rateLimits/read', null, 'unreadable result');
       this.limits = limits;
-      return await this.publish(limits, attemptAtMs);
+      this.loggedWarnings.clear();
+      return this.publish(limits, attemptAtMs);
     } catch (error) {
-      return this.fail(error, attemptAtMs);
+      return this.fail(error, attemptAtMs, generation);
     } finally {
       this.logStderr();
     }
   }
 
-  /** Stops the process (for example, after the executable setting changed). The next refresh starts a new one. */
+  /**
+   * Stops the process (for example, after the executable setting changed). The next refresh starts a new one. A
+   * refresh that is running ends without a result: it is not counted as a failure.
+   */
   restart(): Promise<void> {
+    this.generation++;
+    this.loggedWarnings.clear();
     return this.stopSession();
   }
 
@@ -158,15 +172,12 @@ export class CodexProvider {
     return state;
   }
 
-  private async publish(limits: CodexLimits, attemptAtMs: number | null): Promise<ProviderState> {
+  /** Shows the limits at once and saves them in the background (the cache writes them in call order). */
+  private publish(limits: CodexLimits, attemptAtMs: number | null): ProviderState {
     const snapshot = toSnapshot(limits, this.now());
-    try {
-      await this.options.cache.write(snapshot);
-    } catch (error) {
+    this.options.cache.write(snapshot).catch((error: unknown) => {
       this.options.log.warn(`Codex: could not save the cache (${errorCode(error) ?? 'unknown error'})`);
-    }
-    // A notification merged while the cache was written has published newer limits already.
-    if (this.disposed || this.limits !== limits) return this.state;
+    });
     return this.setState({
       status: snapshot.windows.length === 0 ? 'unknown' : 'ok',
       snapshot,
@@ -181,16 +192,24 @@ export class CodexProvider {
     return this.setState({ status, snapshot: null, lastAttemptAtMs: attemptAtMs });
   }
 
-  private fail(error: unknown, attemptAtMs: number): ProviderState {
+  private warnOnce(message: string): void {
+    if (this.loggedWarnings.has(message)) return;
+    this.loggedWarnings.add(message);
+    this.options.log.warn(message);
+  }
+
+  private fail(error: unknown, attemptAtMs: number, generation: number): ProviderState {
+    // restart() closed the process under this refresh, or the provider stopped: nothing failed.
+    if (error instanceof RestartedError || generation !== this.generation || this.disposed) return this.state;
     const spawnErrorCode = this.session?.spawnErrorCode ?? null;
     void this.stopSession();
     if (error instanceof NotConfiguredError) {
-      this.options.log.warn(`Codex: ${error.detail}`);
+      this.warnOnce(`Codex: ${error.detail}`);
       this.limits = null;
       return this.setState({ status: 'notConfigured', snapshot: null, lastAttemptAtMs: attemptAtMs });
     }
     if (spawnErrorCode !== null && NOT_RUNNABLE_CODES.has(spawnErrorCode)) {
-      this.options.log.warn(`Codex: the Codex CLI could not be started (${spawnErrorCode})`);
+      this.warnOnce(`Codex: the Codex CLI could not be started (${spawnErrorCode})`);
       this.limits = null;
       return this.setState({ status: 'notConfigured', snapshot: null, lastAttemptAtMs: attemptAtMs });
     }
@@ -217,7 +236,7 @@ export class CodexProvider {
     return session.client.request(method, params, this.requestTimeoutMs);
   }
 
-  private async ensureSession(): Promise<Session> {
+  private async ensureSession(generation: number): Promise<Session> {
     if (this.session !== null && !this.session.client.closed) {
       await this.session.ready;
       return this.session;
@@ -225,8 +244,9 @@ export class CodexProvider {
     await this.stopSession();
 
     const executable = await this.options.findExecutable();
+    if (generation !== this.generation) throw new RestartedError();
     if (executable.ignoredSetting) {
-      this.options.log.warn('Codex: aiUsagePanel.codex.executablePath is not an absolute path and is ignored');
+      this.warnOnce('Codex: aiUsagePanel.codex.executablePath is not an absolute path and is ignored');
     }
     if (executable.kind === 'notFound') {
       throw new NotConfiguredError(
@@ -242,6 +262,7 @@ export class CodexProvider {
     }
 
     await fsPromises.mkdir(this.options.workDirectory, { recursive: true });
+    if (generation !== this.generation || this.disposed) throw new RestartedError();
     const session = this.startSession(executable.path);
     this.session = session;
     await session.ready;
@@ -275,10 +296,12 @@ export class CodexProvider {
       session.spawnErrorCode ??= errorCode(error) ?? 'unknown';
       session.client.close('closed', `spawn failed (${session.spawnErrorCode})`);
     });
-    child.on('exit', (code, signal) => {
+    // Closed on 'close' rather than 'exit', so that a response still in the stdout pipe is read first.
+    child.on('close', (code, signal) => {
       session.client.close('closed', `exited (${signal ?? `code ${code}`})`);
       if (this.session === session) this.options.log.info(`Codex: app-server exited (${signal ?? `code ${code}`})`);
     });
+    this.stderr.tail = '';
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk: string) => this.countStderr(chunk));
     // Ignore an error of stdin here: the client sees it and closes.
@@ -308,7 +331,10 @@ export class CodexProvider {
   }
 
   private countStderr(chunk: string): void {
-    for (const line of chunk.split('\n')) {
+    const lines = (this.stderr.tail + chunk).split('\n');
+    // The last piece is a line that has not ended yet.
+    this.stderr.tail = (lines.pop() ?? '').slice(-1024);
+    for (const line of lines) {
       if (line.trim() === '') continue;
       this.stderr.lines++;
       if (/\bERROR\b/.test(line)) this.stderr.errors++;

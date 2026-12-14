@@ -65,6 +65,12 @@ export class RefreshScheduler {
     return this.running;
   }
 
+  /** Refreshes once the refresh that is running (if any) has ended, for example after a setting changed. */
+  async refreshAgain(): Promise<void> {
+    await this.running;
+    await this.refresh();
+  }
+
   /** Changes the interval. A refresh that is waiting is rescheduled from now, unless it is waiting after a failure. */
   setIntervalMs(intervalMs: number): void {
     this.intervalMs = intervalMs;
