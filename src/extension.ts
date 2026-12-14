@@ -120,7 +120,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const claudeScheduler = new RefreshScheduler(
     manager.track(
       'claude',
-      (trigger) => claude.refreshOutcome(trigger),
+      (trigger, reading) => claude.refreshOutcome(trigger, reading),
       (trigger) => trigger === 'manual' || claude.currentState.autoRefreshStopped !== true,
     ),
     interval(),

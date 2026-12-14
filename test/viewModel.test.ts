@@ -59,8 +59,8 @@ describe('providerNotices', () => {
   });
 
   it.each([
-    ['claude', 'notConfigured', 'CLI not found', 'The Claude Code CLI (claude) was not found.'],
-    ['codex', 'notConfigured', 'CLI not found', 'The Codex CLI (codex) was not found.'],
+    ['claude', 'notConfigured', 'CLI unavailable', 'Could not use the Claude Code CLI (claude).'],
+    ['codex', 'notConfigured', 'CLI unavailable', 'Could not use the Codex CLI (codex).'],
     ['claude', 'unauthenticated', 'Not signed in', 'Claude Code is not signed in.'],
     ['codex', 'unauthenticated', 'Not signed in', 'Codex is not signed in.'],
     [
@@ -71,11 +71,28 @@ describe('providerNotices', () => {
     ],
     ['codex', 'unsupported', 'No usage limits', 'Usage limits are only available when Codex is signed in with ChatGPT.'],
   ] as const)('tells %s %s apart in words, with a link to the guide', (provider, status, label, message) => {
+    // The cause of a CLI that cannot be used is in the detail (see below).
     const state: ProviderState = { status, snapshot: null, lastAttemptAtMs: NOW };
     expect(providerNotices(provider, state, t)).toEqual([
       { kind: status, label, message, detail: '', action: 'guide', actionLabel: 'Show details' },
     ]);
     expect(providerNotices(provider, state, tJa)[0].label).toBe(ja[label]);
+  });
+
+  it.each([
+    ['cliNotFound', 'The CLI was not found on PATH.', 'PATH に CLI が見つかりません。'],
+    ['cliSettingNotRunnable', 'The file in the executablePath setting cannot be run.', '設定 executablePath のファイルを実行できません。'],
+    [
+      'cliScriptShim',
+      'Only a script shim (.cmd) was found, which is not supported yet. Set executablePath to the .exe file.',
+      'スクリプトの shim（.cmd）しか見つかりません。まだ対応していないため、executablePath に .exe のファイルを指定してください。',
+    ],
+    ['cliStart', 'Could not start the CLI.', 'CLI を起動できませんでした。'],
+    ['noWorkDirectory', 'Could not prepare a working directory outside the workspace.', 'ワークスペースの外に作業ディレクトリを用意できませんでした。'],
+  ] as const)('tells why the CLI cannot be used (%s)', (issue, english, japanese) => {
+    const state: ProviderState = { status: 'notConfigured', snapshot: null, lastAttemptAtMs: NOW, issue };
+    expect(providerNotices('codex', state, t)[0]).toMatchObject({ label: 'CLI unavailable', detail: english });
+    expect(providerNotices('codex', state, tJa)[0].detail).toBe(japanese);
   });
 
   it('shows the localized error and keeps the last values', () => {
@@ -93,7 +110,7 @@ describe('providerNotices', () => {
   });
 
   it.each([
-    [{ status: 'notConfigured' }, 'CLI が見つかりません', 'Claude Code CLI（claude）が見つかりません。'],
+    [{ status: 'notConfigured' }, 'CLI を利用できません', 'Claude Code CLI（claude）を利用できません。'],
     [
       { status: 'unsupported', issue: 'claudeUnsupportedVersion' },
       'CLI のバージョンが対象外',

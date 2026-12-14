@@ -63,6 +63,10 @@ const ISSUE_MESSAGES: Record<Exclude<ProviderIssue, 'claudeUnsupportedVersion'>,
   claudeInvalidReport: 'Could not read the usage report from Claude Code.',
   claudeBusy: 'Another VS Code window is still reading the Claude usage.',
   cliStart: 'Could not start the CLI.',
+  cliNotFound: 'The CLI was not found on PATH.',
+  cliSettingNotRunnable: 'The file in the executablePath setting cannot be run.',
+  cliScriptShim: 'Only a script shim (.cmd) was found, which is not supported yet. Set executablePath to the .exe file.',
+  noWorkDirectory: 'Could not prepare a working directory outside the workspace.',
   'codex-timeout': 'The Codex CLI did not respond in time.',
   'codex-closed': 'The connection to the Codex CLI closed during the refresh.',
   'codex-protocol': 'The Codex CLI returned an unreadable response.',
@@ -85,9 +89,9 @@ function statusNotice(provider: Provider, state: ProviderState, t: Translate): N
     case 'notConfigured':
       return {
         kind: 'notConfigured',
-        label: t('CLI not found'),
-        message:
-          provider === 'claude' ? t('The Claude Code CLI (claude) was not found.') : t('The Codex CLI (codex) was not found.'),
+        label: t('CLI unavailable'),
+        // Not only a missing CLI: the detail tells the cause (see ProviderIssue).
+        message: provider === 'claude' ? t('Could not use the Claude Code CLI (claude).') : t('Could not use the Codex CLI (codex).'),
         detail,
         ...guide,
       };

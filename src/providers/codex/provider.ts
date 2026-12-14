@@ -57,7 +57,10 @@ const AUTHENTICATION_REQUIRED = -32600;
 const NOT_RUNNABLE_CODES = new Set(['ENOENT', 'EACCES', 'ENOTDIR', 'EPERM', 'ENOEXEC']);
 
 class NotConfiguredError extends Error {
-  constructor(readonly detail: string) {
+  constructor(
+    readonly detail: string,
+    readonly issue: ProviderIssue,
+  ) {
     super(detail);
   }
 }
@@ -232,11 +235,11 @@ export class CodexProvider {
     void this.stopSession();
     if (error instanceof NotConfiguredError) {
       this.warnOnce(`Codex: ${error.detail}`);
-      return this.setState({ status: 'notConfigured', snapshot: null, lastAttemptAtMs: attemptAtMs });
+      return this.setState({ status: 'notConfigured', snapshot: null, lastAttemptAtMs: attemptAtMs, issue: error.issue });
     }
     if (spawnErrorCode !== null && NOT_RUNNABLE_CODES.has(spawnErrorCode)) {
       this.warnOnce(`Codex: the Codex CLI could not be started (${spawnErrorCode})`);
-      return this.setState({ status: 'notConfigured', snapshot: null, lastAttemptAtMs: attemptAtMs });
+      return this.setState({ status: 'notConfigured', snapshot: null, lastAttemptAtMs: attemptAtMs, issue: 'cliStart' });
     }
     if (
       error instanceof RpcRequestError &&
@@ -279,16 +282,20 @@ export class CodexProvider {
         executable.source === 'setting'
           ? 'the file of aiUsagePanel.codex.executablePath cannot be run'
           : 'the Codex CLI (codex) was not found on PATH',
+        executable.source === 'setting' ? 'cliSettingNotRunnable' : 'cliNotFound',
       );
     }
     if (executable.kind === 'unsupportedShim') {
       throw new NotConfiguredError(
         'only a script shim of the Codex CLI (codex.cmd) was found, which is not supported yet; set aiUsagePanel.codex.executablePath to codex.exe',
+        'cliScriptShim',
       );
     }
 
     const workDirectory = await prepareWorkDirectory(this.options.globalStorage, this.options.workspaceFolders());
-    if (workDirectory === null) throw new NotConfiguredError('no app-server working directory outside the workspace');
+    if (workDirectory === null) {
+      throw new NotConfiguredError('no app-server working directory outside the workspace', 'noWorkDirectory');
+    }
     let session: Session;
     try {
       if (generation !== this.generation || this.disposed) throw new RestartedError();

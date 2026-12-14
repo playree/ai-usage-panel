@@ -57,23 +57,32 @@ export class UsageManager {
   /**
    * Wraps the run of a provider's scheduler, so that the views show while it reads.
    *
-   * @param shows Whether a run is shown: a run that only checks whether the automatic refresh may go on (Claude while it
-   * is stopped) is not, so that the views do not flicker at every interval.
+   * @param showsFromStart Whether a run is shown from its start. A run that may only check whether the automatic
+   * refresh can go on (Claude while it is stopped) is not, so that the views do not flicker at every interval: it is
+   * shown from when it calls `reading` (the check passed, for example after another window resumed the refresh) to its
+   * end.
    */
   track(
     provider: Provider,
-    run: (trigger: RefreshTrigger) => Promise<RefreshOutcome>,
-    shows: (trigger: RefreshTrigger) => boolean = () => true,
+    run: (trigger: RefreshTrigger, reading: () => void) => Promise<RefreshOutcome>,
+    showsFromStart: (trigger: RefreshTrigger) => boolean = () => true,
   ): (trigger: RefreshTrigger) => Promise<RefreshOutcome> {
     return async (trigger) => {
-      if (!shows(trigger)) return run(trigger);
-      this.running[provider]++;
-      this.fire();
-      try {
-        return await run(trigger);
-      } finally {
-        this.running[provider]--;
+      let shown = false;
+      const reading = (): void => {
+        if (shown) return;
+        shown = true;
+        this.running[provider]++;
         this.fire();
+      };
+      if (showsFromStart(trigger)) reading();
+      try {
+        return await run(trigger, reading);
+      } finally {
+        if (shown) {
+          this.running[provider]--;
+          this.fire();
+        }
       }
     };
   }

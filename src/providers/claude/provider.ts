@@ -173,17 +173,21 @@ export class ClaudeProvider {
     if (snapshot !== null) this.setState({ status: 'cached', snapshot, lastAttemptAtMs: null });
   }
 
-  /** Reads the limits now. Never throws. */
-  async refresh(trigger: RefreshTrigger = 'manual'): Promise<ProviderState> {
-    return (await this.attempt(trigger)) ?? this.state;
+  /**
+   * Reads the limits now. Never throws.
+   *
+   * @param onReading Called when the read goes on past the check of a stopped automatic refresh (it then runs the CLI).
+   */
+  async refresh(trigger: RefreshTrigger = 'manual', onReading?: () => void): Promise<ProviderState> {
+    return (await this.attempt(trigger, onReading)) ?? this.state;
   }
 
   /**
    * Reads the limits now, for the scheduler: `halt` when `/usage` may have used the limits or the automatic refresh is
    * stopped, `interrupted` when restart() or dispose() overtook the read.
    */
-  async refreshOutcome(trigger: RefreshTrigger = 'manual'): Promise<RefreshOutcome> {
-    const state = await this.attempt(trigger);
+  async refreshOutcome(trigger: RefreshTrigger = 'manual', onReading?: () => void): Promise<RefreshOutcome> {
+    const state = await this.attempt(trigger, onReading);
     if (state === null) return 'interrupted';
     if (state.autoRefreshStopped === true) return 'halt';
     return state.status === 'error' ? 'failure' : 'success';
@@ -204,17 +208,17 @@ export class ClaudeProvider {
     await this.inFlight;
   }
 
-  private attempt(trigger: RefreshTrigger): Promise<ProviderState | null> {
+  private attempt(trigger: RefreshTrigger, onReading?: () => void): Promise<ProviderState | null> {
     if (this.disposed) return Promise.resolve(null);
     // Two reads never run at once.
-    this.inFlight ??= this.read(trigger).finally(() => {
+    this.inFlight ??= this.read(trigger, onReading).finally(() => {
       this.inFlight = null;
     });
     return this.inFlight;
   }
 
   /** One read. Null when interrupted without a safety failure. */
-  private async read(trigger: RefreshTrigger): Promise<ProviderState | null> {
+  private async read(trigger: RefreshTrigger, onReading?: () => void): Promise<ProviderState | null> {
     const attemptAtMs = this.now();
     const generation = this.generation;
     const overtaken = (): boolean => generation !== this.generation || this.disposed;
@@ -234,10 +238,13 @@ export class ClaudeProvider {
         stopped = wasStopped;
         if (overtaken()) throw new InterruptedError();
         if (trigger === 'auto' && stopped) return null;
+        onReading?.();
         const executable = await this.findExecutable();
         if (overtaken()) throw new InterruptedError();
         const directory = await prepareWorkDirectory(this.options.globalStorage, this.options.workspaceFolders());
-        if (directory === null) throw new SetupError('notConfigured', 'no working directory outside the workspace');
+        if (directory === null) {
+          throw new SetupError('notConfigured', 'no working directory outside the workspace', 'noWorkDirectory');
+        }
         workDirectory = directory;
         if (overtaken()) throw new InterruptedError();
         await this.verifyVersion(executable, directory.path);
@@ -353,12 +360,14 @@ export class ClaudeProvider {
         executable.source === 'setting'
           ? 'the file of aiUsagePanel.claude.executablePath cannot be run'
           : 'the Claude Code CLI (claude) was not found on PATH',
+        executable.source === 'setting' ? 'cliSettingNotRunnable' : 'cliNotFound',
       );
     }
     if (executable.kind === 'unsupportedShim') {
       throw new SetupError(
         'notConfigured',
         'only a script shim of the Claude Code CLI (claude.cmd) was found, which is not supported yet; set aiUsagePanel.claude.executablePath to claude.exe',
+        'cliScriptShim',
       );
     }
     return executable.path;
@@ -368,7 +377,7 @@ export class ClaudeProvider {
   private checkSpawned(run: RunResult): void {
     if (run.spawnErrorCode === null) return;
     if (NOT_RUNNABLE_CODES.has(run.spawnErrorCode)) {
-      throw new SetupError('notConfigured', `the Claude Code CLI could not be started (${run.spawnErrorCode})`);
+      throw new SetupError('notConfigured', `the Claude Code CLI could not be started (${run.spawnErrorCode})`, 'cliStart');
     }
     throw new RefreshError(`spawn failed (${run.spawnErrorCode})`, 'cliStart');
   }

@@ -179,11 +179,12 @@ describe('CodexProvider', () => {
   });
 
   it.each([
-    ['notFound', { kind: 'notFound', source: 'path', ignoredSetting: false }],
-    ['unsupportedShim', { kind: 'unsupportedShim', source: 'path', ignoredSetting: false }],
-  ] as const)('is not configured when the executable is %s', async (_name, executable) => {
+    ['notFound', { kind: 'notFound', source: 'path', ignoredSetting: false }, 'cliNotFound'],
+    ['notFound', { kind: 'notFound', source: 'setting', ignoredSetting: false }, 'cliSettingNotRunnable'],
+    ['unsupportedShim', { kind: 'unsupportedShim', source: 'path', ignoredSetting: false }, 'cliScriptShim'],
+  ] as const)('is not configured when the executable is %s, and tells why', async (_name, executable, issue) => {
     const h = createHarness({ executable });
-    expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured', snapshot: null });
+    expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured', snapshot: null, issue });
     expect(h.spawns).toEqual([]);
   });
 
@@ -217,7 +218,7 @@ describe('CodexProvider', () => {
     const h = createHarness({
       spawn: (_command, args, options) => spawn(join(workDirectory, 'missing-codex'), args, options),
     });
-    expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured' });
+    expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured', issue: 'cliStart' });
     expect(h.logs.join('\n')).toContain('ENOENT');
     expect(h.logs.join('\n')).not.toContain(workDirectory);
   });
@@ -315,7 +316,7 @@ describe('CodexProvider', () => {
 
   it('does not start app-server when neither working directory is outside the workspace', async () => {
     const h = createHarness({ workspaceFolders: [workDirectory, tmpdir()] });
-    expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured' });
+    expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured', issue: 'noWorkDirectory' });
     expect(h.spawns).toEqual([]);
   });
 

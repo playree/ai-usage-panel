@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderState, UsageSnapshot } from '../../src/model';
 import type { ExecutableResult } from '../../src/providers/executable';
 import { ClaudeProvider, USAGE_ARGS, type ClaudeChild, type ClaudeProviderOptions, type SpawnClaude } from '../../src/providers/claude/provider';
@@ -190,11 +190,13 @@ describe('ClaudeProvider', () => {
     expect(await h.guard.isPending()).toBe(true);
     expect(h.logs.some((line) => line.includes('automatic refresh is stopped'))).toBe(true);
 
-    // An automatic refresh does not run /usage again.
+    // An automatic refresh does not run /usage again, and is not shown as reading.
     h.setMode('ok');
     const spawned = h.spawns.length;
-    expect(await h.provider.refreshOutcome('auto')).toBe('halt');
+    const onReading = vi.fn();
+    expect(await h.provider.refreshOutcome('auto', onReading)).toBe('halt');
     expect(h.spawns).toHaveLength(spawned);
+    expect(onReading).not.toHaveBeenCalled();
     expect(await h.guard.isPending()).toBe(true);
 
     // The user's refresh resumes it when /usage is handled locally again.
@@ -202,6 +204,21 @@ describe('ClaudeProvider', () => {
     expect(await h.guard.isPending()).toBe(false);
     expect(h.provider.currentState.autoRefreshStopped).toBeUndefined();
     expectNoSecrets(h);
+  });
+
+  it('tells when an automatic refresh reads after another window resumed the stopped refresh', async () => {
+    const h = createHarness();
+    h.setMode('consumed');
+    expect(await h.provider.refreshOutcome()).toBe('halt');
+    expect(h.provider.currentState.autoRefreshStopped).toBe(true);
+
+    // Another window verified /usage and cleared the stop: this window still remembers it as stopped.
+    await h.guard.clearPending();
+    h.setMode('ok');
+    const onReading = vi.fn();
+    expect(await h.provider.refreshOutcome('auto', onReading)).toBe('success');
+    expect(onReading).toHaveBeenCalledTimes(1);
+    expect(h.provider.currentState.autoRefreshStopped).toBeUndefined();
   });
 
   it('stops the automatic refresh when /usage does not end in time', async () => {
@@ -427,12 +444,13 @@ describe('ClaudeProvider', () => {
   });
 
   it.each([
-    ['notFound', { kind: 'notFound', source: 'path', ignoredSetting: false }, 'not found on PATH'],
-    ['unsupportedShim', { kind: 'unsupportedShim', source: 'path', ignoredSetting: false }, 'claude.cmd'],
-  ] as const)('is not configured when the executable is %s, and warns once', async (_name, executable, warning) => {
+    ['notFound', { kind: 'notFound', source: 'path', ignoredSetting: false }, 'not found on PATH', 'cliNotFound'],
+    ['notFound', { kind: 'notFound', source: 'setting', ignoredSetting: false }, 'cannot be run', 'cliSettingNotRunnable'],
+    ['unsupportedShim', { kind: 'unsupportedShim', source: 'path', ignoredSetting: false }, 'claude.cmd', 'cliScriptShim'],
+  ] as const)('is not configured when the executable is %s, and warns once', async (_name, executable, warning, issue) => {
     const h = createHarness({ executable });
     expect(await h.provider.refreshOutcome()).toBe('success');
-    expect(h.provider.currentState).toMatchObject({ status: 'notConfigured', snapshot: null });
+    expect(h.provider.currentState).toMatchObject({ status: 'notConfigured', snapshot: null, issue });
     await h.provider.refresh();
     expect(h.spawns).toEqual([]);
     expect(h.logs.filter((line) => line.includes(warning))).toHaveLength(1);
@@ -442,7 +460,7 @@ describe('ClaudeProvider', () => {
     const h = createHarness({
       spawn: (command, args, options) => spawn(join(root, 'missing-claude'), args, options) as ClaudeChild,
     });
-    expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured', snapshot: null });
+    expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured', snapshot: null, issue: 'cliStart' });
   });
 
   it('shows the cached snapshot and observes an unverified run after the host restarts', async () => {

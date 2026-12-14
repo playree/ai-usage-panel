@@ -14,9 +14,6 @@
   "Automatic refresh stopped": "自動更新を停止中",
   "Automatic refresh resumes after a manual refresh verifies the usage check.": "手動更新で利用枠を消費せずに取得できたことを確認すると、自動更新を再開します。",
   "Refresh to resume": "更新して再開",
-  "CLI not found": "CLI が見つかりません",
-  "The Claude Code CLI (claude) was not found.": "Claude Code CLI（claude）が見つかりません。",
-  "The Codex CLI (codex) was not found.": "Codex CLI（codex）が見つかりません。",
   "Not signed in": "未ログイン",
   "Claude Code is not signed in.": "Claude Code にログインしていません。",
   "Codex is not signed in.": "Codex にログインしていません。",
@@ -52,5 +49,12 @@
   "Stale": "古い値",
   "These values are older than {0} minutes.": "{0} 分より前に取得した値です。",
   "Refreshing…": "更新中…",
-  "Remaining": "残量"
+  "Remaining": "残量",
+  "CLI unavailable": "CLI を利用できません",
+  "Could not use the Claude Code CLI (claude).": "Claude Code CLI（claude）を利用できません。",
+  "Could not use the Codex CLI (codex).": "Codex CLI（codex）を利用できません。",
+  "The CLI was not found on PATH.": "PATH に CLI が見つかりません。",
+  "The file in the executablePath setting cannot be run.": "設定 executablePath のファイルを実行できません。",
+  "Only a script shim (.cmd) was found, which is not supported yet. Set executablePath to the .exe file.": "スクリプトの shim（.cmd）しか見つかりません。まだ対応していないため、executablePath に .exe のファイルを指定してください。",
+  "Could not prepare a working directory outside the workspace.": "ワークスペースの外に作業ディレクトリを用意できませんでした。"
 }

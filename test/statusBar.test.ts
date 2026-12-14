@@ -75,7 +75,7 @@ describe('statusBarTooltip', () => {
   it('shows both the Claude setup problem and the stopped state', () => {
     const claude = { ...EMPTY, status: 'notConfigured', autoRefreshStopped: true } as const;
     const tooltip = statusBarTooltip(view({ claude }), NOW, tJa, formatDateTime);
-    expect(tooltip).toContain('**CLI が見つかりません**');
+    expect(tooltip).toContain('**CLI を利用できません**');
     expect(tooltip).toContain('**自動更新を停止中**');
   });
 

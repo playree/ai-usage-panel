@@ -73,10 +73,38 @@ describe('UsageManager', () => {
     const tracked = manager.track('claude', run, (trigger) => trigger === 'manual');
 
     await expect(tracked('auto')).resolves.toBe('halt');
-    expect(run).toHaveBeenCalledWith('auto');
+    expect(run).toHaveBeenCalledWith('auto', expect.any(Function));
     expect(listener).not.toHaveBeenCalled();
     await tracked('manual');
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a run that was not shown from its start once it starts reading, until it ends', async () => {
+    const manager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, async () => undefined);
+    const seen: boolean[] = [];
+    manager.onDidChange((view) => seen.push(view.refreshing.claude));
+    const read = deferred<RefreshOutcome>();
+    const checked = deferred<void>();
+    const tracked = manager.track(
+      'claude',
+      async (_trigger, reading) => {
+        await checked.promise;
+        reading();
+        reading();
+        return read.promise;
+      },
+      () => false,
+    );
+
+    const outcome = tracked('auto');
+    expect(manager.view.refreshing.claude).toBe(false);
+    checked.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(manager.view.refreshing.claude).toBe(true);
+    read.resolve('success');
+    await outcome;
+    expect(manager.view.refreshing.claude).toBe(false);
+    expect(seen).toEqual([true, false]);
   });
 
   it('ends the refreshing state when the run throws', async () => {
