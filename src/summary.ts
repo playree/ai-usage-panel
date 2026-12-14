@@ -35,12 +35,14 @@ export function summarizeState(state: ProviderState, nowMs: number): string {
 
 /** What a summary says apart from the relative times, to log a state only when its values change. */
 export function stateKey(state: ProviderState): string {
-  const windows = (state.snapshot?.windows ?? []).map(({ id, kind, bucket, usedPercent, resetsAtMs }) => [
-    id,
-    kind,
-    bucket?.id ?? null,
-    usedPercent,
-    resetsAtMs,
+  const windows = (state.snapshot?.windows ?? []).map((window) => [
+    window.id,
+    window.kind,
+    window.bucket?.id ?? null,
+    window.bucket?.name ?? null,
+    window.durationMinutes,
+    window.usedPercent,
+    window.resetsAtMs,
   ]);
   return JSON.stringify([state.status, state.error ?? null, windows]);
 }

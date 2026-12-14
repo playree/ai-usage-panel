@@ -34,7 +34,9 @@ const WINDOWS_SHIM_EXTENSIONS = ['.cmd', '.bat', '.ps1'];
 export async function findCodexExecutable(lookup: ExecutableLookup): Promise<ExecutableResult> {
   const windows = lookup.platform === 'win32';
   const paths = windows ? path.win32 : path.posix;
-  const configured = typeof lookup.configuredPath === 'string' ? lookup.configuredPath.trim() : '';
+  // Only a blank value is treated as unset: spaces around a path are part of the file name.
+  const configured =
+    typeof lookup.configuredPath === 'string' && lookup.configuredPath.trim() !== '' ? lookup.configuredPath : '';
 
   if (configured !== '' && paths.isAbsolute(configured)) {
     const extension = paths.extname(configured).toLowerCase();

@@ -27,6 +27,17 @@ describe('findCodexExecutable', () => {
     expect(result).toEqual({ kind: 'notFound', source: 'setting', ignoredSetting: false });
   });
 
+  it('keeps the spaces around a configured path, which are part of the file name', async () => {
+    const result = await findCodexExecutable(
+      lookup(['/opt/codex/bin/codex ', '/opt/codex/bin/codex'], { configuredPath: '/opt/codex/bin/codex ' }),
+    );
+    expect(result).toEqual({ kind: 'found', path: '/opt/codex/bin/codex ', source: 'setting', ignoredSetting: false });
+    const missing = await findCodexExecutable(
+      lookup(['/opt/codex/bin/codex'], { configuredPath: '/opt/codex/bin/codex ', pathEnv: '/opt/codex/bin' }),
+    );
+    expect(missing).toEqual({ kind: 'notFound', source: 'setting', ignoredSetting: false });
+  });
+
   it('ignores a relative path in the settings and searches PATH', async () => {
     const result = await findCodexExecutable(
       lookup(['/usr/bin/codex', 'bin/codex'], { configuredPath: 'bin/codex', pathEnv: '/usr/bin' }),

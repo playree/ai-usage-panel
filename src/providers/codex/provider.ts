@@ -1,5 +1,6 @@
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from 'node:child_process';
 import type { ProviderState, UsageSnapshot } from '../../model';
+import type { RefreshOutcome } from '../../services/scheduler';
 import type { ExecutableResult } from './executable';
 import { mergeRateLimitsUpdate, parseAccount, parseRateLimits, toSnapshot, type CodexLimits } from './parse';
 import { JsonRpcClient, RpcRequestError, type RpcNotification } from './rpc';
@@ -126,7 +127,22 @@ export class CodexProvider {
 
   /** Reads the limits now. Never throws: a failure is the `error` status, which the scheduler backs off from. */
   async refresh(): Promise<ProviderState> {
-    if (this.disposed) return this.state;
+    return (await this.attempt()) ?? this.state;
+  }
+
+  /**
+   * Reads the limits now, for the scheduler: `interrupted` when restart() or dispose() overtook the read, which is
+   * neither a success nor a failure (the state stays as it was, possibly an earlier `error`).
+   */
+  async refreshOutcome(): Promise<RefreshOutcome> {
+    const state = await this.attempt();
+    if (state === null) return 'interrupted';
+    return state.status === 'error' ? 'failure' : 'success';
+  }
+
+  /** One read. Null when it was overtaken by restart() or dispose(): its result is dropped. */
+  private async attempt(): Promise<ProviderState | null> {
+    if (this.disposed) return null;
     const attemptAtMs = this.now();
     const generation = this.generation;
     try {
@@ -209,9 +225,9 @@ export class CodexProvider {
     this.options.log.warn(message);
   }
 
-  private fail(error: unknown, attemptAtMs: number, generation: number): ProviderState {
+  private fail(error: unknown, attemptAtMs: number, generation: number): ProviderState | null {
     // restart() closed the process under this refresh, or the provider stopped: nothing failed.
-    if (error instanceof RestartedError || generation !== this.generation || this.disposed) return this.state;
+    if (error instanceof RestartedError || generation !== this.generation || this.disposed) return null;
     const spawnErrorCode = this.session?.spawnErrorCode ?? null;
     void this.stopSession();
     if (error instanceof NotConfiguredError) {

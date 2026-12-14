@@ -153,7 +153,8 @@ describe('CodexProvider', () => {
     const h = createHarness({ mode: 'badJsonIgnoreSigterm' });
     expect(await h.provider.refresh()).toMatchObject({ status: 'error', error: expect.stringContaining('invalid JSON') });
     const pid = h.children[0].pid;
-    expect(isAlive(pid)).toBe(true);
+    // Only POSIX lets a process ignore SIGTERM: on Windows it ends the process at once.
+    if (process.platform !== 'win32') expect(isAlive(pid)).toBe(true);
     await Promise.all([h.provider.dispose(), h.provider.dispose()]);
     expect(isAlive(pid)).toBe(false);
   });
@@ -200,10 +201,11 @@ describe('CodexProvider', () => {
       Promise.resolve({ kind: 'found', path: '/new/codex', source: 'setting', ignoredSetting: false }),
     ];
     const h = createHarness({ findExecutable: () => executables.shift() ?? Promise.resolve(FOUND) });
-    const overtaken = h.provider.refresh();
+    const overtaken = h.provider.refreshOutcome();
     await h.provider.restart();
     release(FOUND);
-    expect((await overtaken).status).toBe('unknown');
+    expect(await overtaken).toBe('interrupted');
+    expect(h.provider.currentState.status).toBe('unknown');
     expect(h.spawns).toEqual([]);
 
     expect((await h.provider.refresh()).status).toBe('ok');

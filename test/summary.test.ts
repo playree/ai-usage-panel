@@ -56,4 +56,11 @@ describe('stateKey', () => {
     expect(stateKey(a)).not.toBe(stateKey(state([window({ resetsAtMs: NOW + 3 * HOUR })])));
     expect(stateKey(a)).not.toBe(stateKey({ ...a, status: 'error', error: 'x' }));
   });
+
+  it('changes with the shown duration and bucket name', () => {
+    const other = state([window({ kind: 'other', durationMinutes: 1440 })]);
+    expect(stateKey(other)).not.toBe(stateKey(state([window({ kind: 'other', durationMinutes: 2880 })])));
+    const bucket = state([window({ bucket: { id: 'codex_spark', name: 'Spark' } })]);
+    expect(stateKey(bucket)).not.toBe(stateKey(state([window({ bucket: { id: 'codex_spark', name: 'Spark 2' } })])));
+  });
 });

@@ -22,7 +22,8 @@ export function nextDelayMs(intervalMs: number, consecutiveFailures: number): nu
   return Math.min(MAX_BACKOFF_MS, FIRST_BACKOFF_MS * 2 ** Math.min(consecutiveFailures - 1, 30));
 }
 
-export type RefreshOutcome = 'success' | 'failure';
+/** `interrupted`: the refresh was dropped (for example, a setting changed under it): the failure count stays. */
+export type RefreshOutcome = 'success' | 'failure' | 'interrupted';
 
 export type SchedulerTimers = {
   setTimeout: (callback: () => void, ms: number) => unknown;
@@ -90,7 +91,8 @@ export class RefreshScheduler {
     } catch {
       outcome = 'failure';
     }
-    this.failures = outcome === 'success' ? 0 : this.failures + 1;
+    if (outcome === 'success') this.failures = 0;
+    else if (outcome === 'failure') this.failures++;
   }
 
   private schedule(delayMs: number): void {

@@ -68,7 +68,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(codex.onDidChangeState(logState));
 
   const scheduler = new RefreshScheduler(
-    async () => ((await codex.refresh()).status === 'error' ? 'failure' : 'success'),
+    () => codex.refreshOutcome(),
     refreshIntervalMs(vscode.workspace.getConfiguration(SECTION).get(REFRESH_INTERVAL_SECONDS)),
   );
   const stop = (): Promise<void> => {

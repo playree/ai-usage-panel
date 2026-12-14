@@ -92,6 +92,21 @@ describe('RefreshScheduler', () => {
     s.dispose();
   });
 
+  it('keeps the failure count after an interrupted refresh', async () => {
+    const { run, scheduler: s } = scheduler(['failure', 'interrupted', 'failure', 'success']);
+    await s.refresh();
+    expect(s.consecutiveFailures).toBe(1);
+    await s.refresh();
+    expect(s.consecutiveFailures).toBe(1);
+    await s.refresh();
+    expect(s.consecutiveFailures).toBe(2);
+    // The next retry waits 2 minutes, not 4.
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect(run).toHaveBeenCalledTimes(4);
+    expect(s.consecutiveFailures).toBe(0);
+    s.dispose();
+  });
+
   it('counts a refresh that throws as a failure', async () => {
     const s = new RefreshScheduler(() => Promise.reject(new Error('boom')), 5 * MINUTE);
     await s.refresh();
