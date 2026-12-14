@@ -183,6 +183,7 @@ describe('ClaudeProvider', () => {
     expect(h.provider.currentState).toMatchObject({
       status: 'error',
       error: expect.stringContaining(reason),
+      issue: 'claudeVerification',
       autoRefreshStopped: true,
       snapshot: ok.snapshot,
     });
@@ -401,7 +402,7 @@ describe('ClaudeProvider', () => {
   it('does not run /usage with a version older than the verified one', async () => {
     const h = createHarness({ mode: 'oldVersion' });
     expect(await h.provider.refreshOutcome()).toBe('success');
-    expect(h.provider.currentState).toMatchObject({ status: 'unsupported', snapshot: null });
+    expect(h.provider.currentState).toMatchObject({ status: 'unsupported', snapshot: null, issue: 'claudeUnsupportedVersion' });
     expect(h.spawns.map(({ args }) => args)).toEqual([['--version']]);
     expect(h.logs.some((line) => line.includes('2.1.345 is older than 2.1.346'))).toBe(true);
   });
@@ -412,10 +413,14 @@ describe('ClaudeProvider', () => {
     expect(h.spawns.map(({ args }) => args)).toEqual([['--version']]);
   });
 
-  it('keeps a saved stop when a manual refresh fails before /usage', async () => {
-    const h = createHarness({ mode: 'nonzeroVersion' });
+  it.each([
+    ['nonzeroVersion', 'error', 'claudeVersionRead'],
+    ['oldVersion', 'unsupported', 'claudeUnsupportedVersion'],
+  ])('keeps a saved stop when a manual refresh fails before /usage (%s)', async (mode, status, issue) => {
+    const h = createHarness({ mode });
     await h.guard.withLock(() => h.guard.markPending());
     expect(await h.provider.refreshOutcome('manual')).toBe('halt');
+    expect(h.provider.currentState).toMatchObject({ status, issue, autoRefreshStopped: true });
     expect(await h.provider.refreshOutcome('auto')).toBe('halt');
     expect(await h.guard.isPending()).toBe(true);
     expect(h.spawns.map(({ args }) => args)).toEqual([['--version']]);

@@ -1,4 +1,4 @@
-import { PROVIDERS, type Provider, type ProviderState, type UsageWindow } from '../model';
+import { PROVIDERS, type Provider, type ProviderIssue, type ProviderState, type UsageWindow } from '../model';
 import { MIN_CLAUDE_VERSION } from '../providers/claude/parse';
 import type { UsageView } from '../services/usageManager';
 import { DEFAULT_STALE_AFTER_MS, type Translate } from '../time';
@@ -54,20 +54,33 @@ export function displayWindows(provider: Provider, state: ProviderState): UsageW
   return [...main, ...others];
 }
 
-/** Why the provider cannot show current values, or null when nothing needs saying. */
-export function providerNotice(provider: Provider, state: ProviderState, t: Translate): NoticeModel | null {
-  const detail = state.error ?? '';
+const ISSUE_MESSAGES: Record<Exclude<ProviderIssue, 'claudeUnsupportedVersion'>, string> = {
+  claudeVersionRead: 'Could not read the Claude Code CLI version.',
+  claudeVerification: 'Could not confirm that /usage ran locally without consuming the usage limits.',
+  claudeCommandError: 'Claude Code reported an error while running /usage.',
+  claudeAuthStatus: 'Could not read the Claude Code sign-in status.',
+  claudeMissingReport: 'Claude Code did not return a usage report.',
+  claudeInvalidReport: 'Could not read the usage report from Claude Code.',
+  claudeBusy: 'Another VS Code window is still reading the Claude usage.',
+  cliStart: 'Could not start the CLI.',
+  'codex-timeout': 'The Codex CLI did not respond in time.',
+  'codex-closed': 'The connection to the Codex CLI closed during the refresh.',
+  'codex-protocol': 'The Codex CLI returned an unreadable response.',
+  'codex-rpcError': 'The Codex CLI returned an error.',
+};
+
+function statusNotice(provider: Provider, state: ProviderState, t: Translate): NoticeModel | null {
   const guide = { action: 'guide', actionLabel: t('Show details') } as const;
-  if (state.autoRefreshStopped === true) {
+  if (state.issue === 'claudeUnsupportedVersion') {
     return {
-      kind: 'stopped',
-      label: t('Automatic refresh stopped'),
-      message: t('The last check could not confirm that reading the usage used none of it. Refresh to check again and resume.'),
-      detail,
-      action: 'refresh',
-      actionLabel: t('Refresh to resume'),
+      kind: 'unsupported',
+      label: t('Unsupported CLI version'),
+      message: t('Update the Claude Code CLI to version {0} or later.', MIN_CLAUDE_VERSION.join('.')),
+      detail: '',
+      ...guide,
     };
   }
+  const detail = state.issue === undefined ? '' : t(ISSUE_MESSAGES[state.issue]);
   switch (state.status) {
     case 'notConfigured':
       return {
@@ -92,10 +105,7 @@ export function providerNotice(provider: Provider, state: ProviderState, t: Tran
         label: t('No usage limits'),
         message:
           provider === 'claude'
-            ? t(
-                'Usage limits need a Claude subscription sign-in (not an API key or a cloud provider) and Claude Code CLI {0} or later.',
-                MIN_CLAUDE_VERSION.join('.'),
-              )
+            ? t('Usage limits are only available when Claude Code is signed in with a Claude subscription.')
             : t('Usage limits are only available when Codex is signed in with ChatGPT.'),
         detail,
         ...guide,
@@ -105,6 +115,23 @@ export function providerNotice(provider: Provider, state: ProviderState, t: Tran
     default:
       return null;
   }
+}
+
+/** Shows the current failure alongside the automatic refresh state when both apply. */
+export function providerNotices(provider: Provider, state: ProviderState, t: Translate): NoticeModel[] {
+  const status = statusNotice(provider, state, t);
+  const notices = status === null ? [] : [status];
+  if (state.autoRefreshStopped === true) {
+    notices.push({
+      kind: 'stopped',
+      label: t('Automatic refresh stopped'),
+      message: t('Automatic refresh resumes after a manual refresh verifies the usage check.'),
+      detail: '',
+      action: 'refresh',
+      actionLabel: t('Refresh to resume'),
+    });
+  }
+  return notices;
 }
 
 export function buildCard(provider: Provider, view: UsageView, t: Translate): CardModel {
@@ -122,7 +149,7 @@ export function buildCard(provider: Provider, view: UsageView, t: Translate): Ca
     ),
     observedAtMs: state.snapshot?.observedAtMs ?? null,
     refreshing: view.refreshing[provider],
-    notice: providerNotice(provider, state, t),
+    notices: providerNotices(provider, state, t),
   };
 }
 
@@ -141,6 +168,7 @@ export const WEBVIEW_MESSAGES: readonly string[] = [
   '{0}% left',
   'Resets in {0}',
   'Resets at {0}',
+  'Reset at {0}',
   'Reset time unknown',
   'Awaiting refresh',
   'The reset time has passed. The new value is shown after the next refresh.',

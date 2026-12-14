@@ -85,6 +85,7 @@ function renderWindow(window: WindowModel): HTMLElement {
   bar.append(fill);
 
   const reset = element('div', 'window-reset');
+  const resetDate = window.resetsAtMs === null ? null : formatDateTime(window.resetsAtMs);
   row.append(head, bar, reset);
 
   updaters.push((nowMs) => {
@@ -102,13 +103,16 @@ function renderWindow(window: WindowModel): HTMLElement {
       bar.setAttribute('aria-valuenow', String(remaining));
       bar.setAttribute('aria-valuetext', t('{0}% left', remaining));
     }
-    if (awaiting) {
+    if (awaiting && resetDate !== null) {
       reset.textContent = t('Awaiting refresh');
-      reset.title = t('The reset time has passed. The new value is shown after the next refresh.');
+      reset.title = [
+        t('Reset at {0}', resetDate),
+        t('The reset time has passed. The new value is shown after the next refresh.'),
+      ].join('\n');
     } else {
       reset.textContent =
         view.resetInMs === null ? t('Reset time unknown') : t('Resets in {0}', formatDuration(view.resetInMs, t));
-      reset.title = window.resetsAtMs === null ? '' : t('Resets at {0}', formatDateTime(window.resetsAtMs));
+      reset.title = resetDate === null ? '' : t('Resets at {0}', resetDate);
     }
   });
   return row;
@@ -143,7 +147,7 @@ function renderCard(card: CardModel, staleAfterMs: number): HTMLElement {
   if (card.refreshing) header.append(element('span', 'card-refreshing', t('Refreshing…')));
   section.append(header);
 
-  if (card.notice !== null) section.append(renderNotice(card, card.notice));
+  for (const notice of card.notices) section.append(renderNotice(card, notice));
 
   const windows = element('div', 'windows');
   for (const window of card.windows) windows.append(renderWindow(window));

@@ -1,6 +1,6 @@
 import { spawn as nodeSpawn, type ChildProcessByStdio, type SpawnOptions } from 'node:child_process';
 import type { Readable } from 'node:stream';
-import type { ProviderState, UsageSnapshot } from '../../model';
+import type { ProviderIssue, ProviderState, UsageSnapshot } from '../../model';
 import { errorCode } from '../../services/fileLock';
 import type { RefreshOutcome, RefreshTrigger } from '../../services/scheduler';
 import type { ExecutableResult } from '../executable';
@@ -105,14 +105,15 @@ type RunningProcess = { stop: () => void; done: Promise<RunResult> };
 class InterruptedError extends Error {}
 
 /** A refresh failure with a message safe to log. */
-class RefreshError extends Error {}
+class RefreshError extends Error {
+  constructor(message: string, readonly issue: ProviderIssue) {
+    super(message);
+  }
+}
 
 /** The CLI cannot be used; the message is logged once. */
 class SetupError extends Error {
-  constructor(
-    readonly status: 'notConfigured' | 'unsupported',
-    readonly detail: string,
-  ) {
+  constructor(readonly status: 'notConfigured' | 'unsupported', readonly detail: string, readonly issue?: ProviderIssue) {
     super(detail);
   }
 }
@@ -222,9 +223,9 @@ export class ClaudeProvider {
     let usageStarted = false;
     const settle = (state: ProviderState): ProviderState =>
       this.setState(stopped ? { ...state, autoRefreshStopped: true } : state);
-    const failed = (detail: string): ProviderState => {
+    const failed = (detail: string, issue?: ProviderIssue): ProviderState => {
       this.options.log.warn(`Claude: refresh failed: ${detail}`);
-      return settle({ status: 'error', snapshot: this.state.snapshot, lastAttemptAtMs: attemptAtMs, error: detail });
+      return settle({ status: 'error', snapshot: this.state.snapshot, lastAttemptAtMs: attemptAtMs, error: detail, issue });
     };
     let workDirectory: WorkDirectory | undefined;
     try {
@@ -276,23 +277,26 @@ export class ClaudeProvider {
         );
       }
       if (unverified !== null) {
-        return failed(`/usage was not confirmed to be handled locally (${unverified}; exit: ${exit}). `
-          + 'The automatic refresh is stopped until you refresh manually');
+        return failed(
+          `/usage was not confirmed to be handled locally (${unverified}; exit: ${exit}). `
+            + 'The automatic refresh is stopped until you refresh manually',
+          'claudeVerification',
+        );
       }
       if (overtaken()) return null;
-      if (stream.result?.is_error === true) return failed(`/usage reported an error (${exit})`);
+      if (stream.result?.is_error === true) return failed(`/usage reported an error (${exit})`, 'claudeCommandError');
       if (stream.usageReport === undefined) {
         const auth = await this.run(executable, ['--safe-mode', 'auth', 'status'], directory.path, this.versionTimeoutMs);
         if (overtaken()) return null;
         if (auth.spawnErrorCode !== null || auth.signal !== null || auth.timedOut || auth.overflowed) {
-          return failed('could not read the Claude Code authentication status');
+          return failed('could not read the Claude Code authentication status', 'claudeAuthStatus');
         }
         const reason = classifyMissingReport(auth.stdout, auth.code);
-        if (reason === 'unknown') return failed('no usage report');
+        if (reason === 'unknown') return failed('no usage report', 'claudeMissingReport');
         return settle({ status: reason, snapshot: null, lastAttemptAtMs: attemptAtMs });
       }
       const windows = parseRateLimits(stream.usageReport);
-      if (windows === null) return failed('unreadable usage report');
+      if (windows === null) return failed('unreadable usage report', 'claudeInvalidReport');
       const snapshot = toSnapshot(windows, this.now());
       // An empty report is shown as unknown and leaves the prior values in the cache.
       if (windows.length > 0) {
@@ -302,18 +306,21 @@ export class ClaudeProvider {
       return settle({ status: windows.length === 0 ? 'unknown' : 'ok', snapshot, lastAttemptAtMs: attemptAtMs });
     } catch (error) {
       if (error instanceof InterruptedError || overtaken()) {
-        if (usageStarted && stopped) return failed('could not verify /usage before the refresh was interrupted');
+        if (usageStarted && stopped) {
+          return failed('could not verify /usage before the refresh was interrupted', 'claudeVerification');
+        }
         return null;
       }
       if (error instanceof RunGuardBusyError) {
-        return failed('another window is still reading the Claude usage');
+        return failed('another window is still reading the Claude usage', 'claudeBusy');
       }
       if (error instanceof SetupError) {
         this.warnOnce(`Claude: ${error.detail}`);
-        return settle({ status: error.status, snapshot: null, lastAttemptAtMs: attemptAtMs });
+        return settle({ status: error.status, snapshot: null, lastAttemptAtMs: attemptAtMs, issue: error.issue });
       }
+      if (error instanceof RefreshError) return failed(error.message, error.issue);
       const code = errorCode(error);
-      return failed(error instanceof RefreshError ? error.message : (typeof code === 'string' ? code : 'unexpected error'));
+      return failed(typeof code === 'string' ? code : 'unexpected error');
     } finally {
       if (workDirectory !== undefined) await this.cleanupWorkDirectory(workDirectory);
     }
@@ -325,11 +332,12 @@ export class ClaudeProvider {
     const parsed = version.code === 0 && !version.timedOut && !version.overflowed
       ? parseClaudeVersion(version.stdout)
       : null;
-    if (parsed === null) throw new RefreshError('could not read the version of the Claude Code CLI');
+    if (parsed === null) throw new RefreshError('could not read the version of the Claude Code CLI', 'claudeVersionRead');
     if (!isVerifiedVersion(parsed)) {
       throw new SetupError(
         'unsupported',
         `Claude Code CLI ${parsed.join('.')} is older than ${VERIFIED_VERSION}, the oldest version known to read the usage without using it`,
+        'claudeUnsupportedVersion',
       );
     }
   }
@@ -362,7 +370,7 @@ export class ClaudeProvider {
     if (NOT_RUNNABLE_CODES.has(run.spawnErrorCode)) {
       throw new SetupError('notConfigured', `the Claude Code CLI could not be started (${run.spawnErrorCode})`);
     }
-    throw new RefreshError(`spawn failed (${run.spawnErrorCode})`);
+    throw new RefreshError(`spawn failed (${run.spawnErrorCode})`, 'cliStart');
   }
 
   private setState(state: ProviderState): ProviderState {

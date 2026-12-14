@@ -1,7 +1,7 @@
 import { PROVIDERS, type Provider, type ProviderState, type UsageWindow } from '../model';
 import type { UsageView } from '../services/usageManager';
 import { DEFAULT_STALE_AFTER_MS, describeWindow, formatDuration, formatRelative, isStale, type Translate } from '../time';
-import { displayWindows, mainWindow, PROVIDER_TITLES, providerNotice, windowLabel } from './viewModel';
+import { displayWindows, mainWindow, PROVIDER_TITLES, providerNotices, windowLabel } from './viewModel';
 
 /*
  * The text and the tooltip of the status bar item, such as "Claude: 78% / 42%  Codex: 64% / 85%" (the 5-hour and the
@@ -82,7 +82,9 @@ export function windowLine(
 ): string {
   const label = windowLabel(window, t);
   const view = describeWindow(window, nowMs);
-  if (view.status === 'awaitingRefresh') return `${label}: ${t('Awaiting refresh')}`;
+  if (view.status === 'awaitingRefresh' && window.resetsAtMs !== null) {
+    return `${label}: ${t('Awaiting refresh')} · ${t('Reset at {0}', formatDateTime(window.resetsAtMs))}`;
+  }
   const remaining = view.remainingPercent === null ? t('Unknown') : t('{0}% left', view.remainingPercent);
   const reset =
     view.resetInMs === null || window.resetsAtMs === null
@@ -113,8 +115,7 @@ function providerTooltip(
       : t('Last updated: {0}', formatRelative(observedAtMs, nowMs, t)) +
         (isStateStale(state, nowMs, staleAfterMs) ? ` · ${t('Stale')}` : '');
   const parts = [heading, lines.join('\n'), escapeMarkdown(updated)];
-  const notice = providerNotice(provider, state, t);
-  if (notice !== null) {
+  for (const notice of providerNotices(provider, state, t)) {
     parts.push(`$(warning) **${escapeMarkdown(notice.label)}**: ${escapeMarkdown(notice.message)}`);
     if (notice.detail !== '') parts.push(escapeMarkdown(notice.detail));
   }

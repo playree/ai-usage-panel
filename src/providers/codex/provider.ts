@@ -254,6 +254,7 @@ export class CodexProvider {
       snapshot: this.state.snapshot,
       lastAttemptAtMs: attemptAtMs,
       error: detail,
+      issue: error instanceof RpcRequestError ? `codex-${error.reason}` : undefined,
     });
   }
 

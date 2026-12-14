@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProviderState } from '../src/model';
-import { buildCard, buildPanelModel, displayWindows, providerNotice, WEBVIEW_MESSAGES, windowLabel } from '../src/view/viewModel';
+import { buildCard, buildPanelModel, displayWindows, providerNotices, WEBVIEW_MESSAGES, windowLabel } from '../src/view/viewModel';
 import { isWebviewMessage } from '../src/view/protocol';
 import { EMPTY, FIVE_HOUR, ja, MINUTE, NOW, okState, recordingTranslate, usageWindow, view, WEEKLY } from './helpers/views';
 
@@ -51,11 +51,11 @@ describe('displayWindows', () => {
   });
 });
 
-describe('providerNotice', () => {
+describe('providerNotices', () => {
   it('says nothing when the values were read', () => {
-    expect(providerNotice('codex', okState([FIVE_HOUR, WEEKLY]), t)).toBeNull();
-    expect(providerNotice('codex', okState([FIVE_HOUR], 'codex', { status: 'cached' }), t)).toBeNull();
-    expect(providerNotice('codex', EMPTY, t)).toBeNull();
+    expect(providerNotices('codex', okState([FIVE_HOUR, WEEKLY]), t)).toEqual([]);
+    expect(providerNotices('codex', okState([FIVE_HOUR], 'codex', { status: 'cached' }), t)).toEqual([]);
+    expect(providerNotices('codex', EMPTY, t)).toEqual([]);
   });
 
   it.each([
@@ -67,37 +67,59 @@ describe('providerNotice', () => {
       'claude',
       'unsupported',
       'No usage limits',
-      'Usage limits need a Claude subscription sign-in (not an API key or a cloud provider) and Claude Code CLI 2.1.346 or later.',
+      'Usage limits are only available when Claude Code is signed in with a Claude subscription.',
     ],
     ['codex', 'unsupported', 'No usage limits', 'Usage limits are only available when Codex is signed in with ChatGPT.'],
   ] as const)('tells %s %s apart in words, with a link to the guide', (provider, status, label, message) => {
-    const notice = providerNotice(provider, { status, snapshot: null, lastAttemptAtMs: NOW }, t);
-    expect(notice).toEqual({ kind: status, label, message, detail: '', action: 'guide', actionLabel: 'Show details' });
-    expect(providerNotice(provider, { status, snapshot: null, lastAttemptAtMs: NOW }, tJa)?.label).toBe(ja[label]);
+    const state: ProviderState = { status, snapshot: null, lastAttemptAtMs: NOW };
+    expect(providerNotices(provider, state, t)).toEqual([
+      { kind: status, label, message, detail: '', action: 'guide', actionLabel: 'Show details' },
+    ]);
+    expect(providerNotices(provider, state, tJa)[0].label).toBe(ja[label]);
   });
 
-  it('shows an error with its detail and keeps the last values', () => {
-    const state = okState([FIVE_HOUR], 'codex', { status: 'error', error: 'initialize: timeout' });
-    expect(providerNotice('codex', state, t)).toEqual({
+  it('shows the localized error and keeps the last values', () => {
+    const state = okState([FIVE_HOUR], 'codex', { status: 'error', error: 'initialize: timeout', issue: 'codex-timeout' });
+    expect(providerNotices('codex', state, t)).toEqual([{
       kind: 'error',
       label: 'Error',
       message: 'Could not read the usage.',
-      detail: 'initialize: timeout',
+      detail: 'The Codex CLI did not respond in time.',
       action: 'guide',
       actionLabel: 'Show details',
-    });
+    }]);
+    expect(providerNotices('codex', state, tJa)[0].detail).toBe('Codex CLI から制限時間内に応答がありませんでした。');
     expect(buildCard('codex', view({ codex: state }), t).windows[0].usedPercent).toBe(22);
   });
 
-  it('shows that the automatic refresh of Claude is stopped, with a refresh to resume it', () => {
-    const state: ProviderState = {
-      ...okState([FIVE_HOUR], 'claude', { status: 'error', error: '/usage was not confirmed to be handled locally' }),
-      autoRefreshStopped: true,
-    };
-    const notice = providerNotice('claude', state, t);
-    expect(notice).toMatchObject({ kind: 'stopped', label: 'Automatic refresh stopped', action: 'refresh', actionLabel: 'Refresh to resume' });
-    expect(notice?.detail).toBe('/usage was not confirmed to be handled locally');
-    expect(providerNotice('claude', state, tJa)?.label).toBe('自動更新を停止中');
+  it.each([
+    [{ status: 'notConfigured' }, 'CLI が見つかりません', 'Claude Code CLI（claude）が見つかりません。'],
+    [
+      { status: 'unsupported', issue: 'claudeUnsupportedVersion' },
+      'CLI のバージョンが対象外',
+      'Claude Code CLI をバージョン 2.1.346 以降に更新してください。',
+    ],
+  ] as const)('shows %j alongside the stopped Claude refresh', (failure, label, message) => {
+    const state: ProviderState = { ...EMPTY, ...failure, autoRefreshStopped: true };
+    expect(providerNotices('claude', state, tJa)).toMatchObject([
+      { label, message, action: 'guide' },
+      { kind: 'stopped', label: '自動更新を停止中', action: 'refresh', actionLabel: '更新して再開' },
+    ]);
+  });
+
+  it('localizes each known refresh failure', () => {
+    const issues = [
+      'claudeVersionRead', 'claudeVerification', 'claudeCommandError', 'claudeAuthStatus',
+      'claudeMissingReport', 'claudeInvalidReport', 'claudeBusy', 'cliStart', 'codex-timeout',
+      'codex-closed', 'codex-protocol', 'codex-rpcError',
+    ] as const;
+    for (const issue of issues) {
+      const provider = issue.startsWith('codex-') ? 'codex' : 'claude';
+      const state: ProviderState = { ...EMPTY, status: 'error', issue };
+      const [notice] = providerNotices(provider, state, t);
+      expect(notice.detail).not.toBe('');
+      expect(providerNotices(provider, state, tJa)[0].detail).toBe(ja[notice.detail]);
+    }
   });
 });
 
@@ -118,7 +140,7 @@ describe('buildPanelModel', () => {
     ]);
     expect(model.cards[0].observedAtMs).toBe(NOW - MINUTE);
     expect(model.cards[1].observedAtMs).toBeNull();
-    expect(model.cards[1].notice?.kind).toBe('unauthenticated');
+    expect(model.cards[1].notices[0]?.kind).toBe('unauthenticated');
     expect(model.staleAfterMs).toBe(15 * MINUTE);
     expect(model.language).toBe('en');
   });

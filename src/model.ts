@@ -49,11 +49,29 @@ export type UsageSnapshot = {
  */
 export type ProviderStatus = 'ok' | 'cached' | 'unknown' | 'notConfigured' | 'unauthenticated' | 'unsupported' | 'error';
 
+/** A known failure that the views can explain in the user's display language. */
+export type ProviderIssue =
+  | 'claudeUnsupportedVersion'
+  | 'claudeVersionRead'
+  | 'claudeVerification'
+  | 'claudeCommandError'
+  | 'claudeAuthStatus'
+  | 'claudeMissingReport'
+  | 'claudeInvalidReport'
+  | 'claudeBusy'
+  | 'cliStart'
+  | 'codex-timeout'
+  | 'codex-closed'
+  | 'codex-protocol'
+  | 'codex-rpcError';
+
 export type ProviderState = {
   status: ProviderStatus;
   snapshot: UsageSnapshot | null;
   lastAttemptAtMs: number | null;
+  /** Diagnostic for the output channel. */
   error?: string;
+  issue?: ProviderIssue;
   /**
    * Set when reading the limits may have used them (Claude `/usage` was not handled as a local command): the automatic
    * refresh stays stopped until the next refresh on demand.

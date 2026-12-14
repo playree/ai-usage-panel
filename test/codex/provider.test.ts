@@ -222,10 +222,10 @@ describe('CodexProvider', () => {
   });
 
   it.each([
-    ['hang', /initialize: timeout/],
-    ['crash', /initialize: closed/],
-    ['garbage', /initialize: protocol .*invalid JSON/],
-  ])('fails on %s, keeps the last snapshot and recovers with a new process', async (mode, error) => {
+    ['hang', /initialize: timeout/, 'codex-timeout'],
+    ['crash', /initialize: closed/, 'codex-closed'],
+    ['garbage', /initialize: protocol .*invalid JSON/, 'codex-protocol'],
+  ])('fails on %s, keeps the last snapshot and recovers with a new process', async (mode, error, issue) => {
     const h = createHarness();
     const first = await h.provider.refresh();
     h.setMode(mode);
@@ -234,6 +234,7 @@ describe('CodexProvider', () => {
     const failed = await h.provider.refresh();
     expect(failed.status).toBe('error');
     expect(failed.error).toMatch(error);
+    expect(failed.issue).toBe(issue);
     expect(failed.snapshot).toEqual(first.snapshot);
     await waitFor(() => h.children.every((child) => !isAlive(child.pid)));
 

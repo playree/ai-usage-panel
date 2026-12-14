@@ -5,7 +5,7 @@ import type { Provider } from '../model';
  * strings; the webview works out the remaining percentages and times itself every second, without asking the host.
  */
 
-/** Why a card cannot show current values, in the order they are checked. */
+/** Why a card cannot show current values. */
 export type NoticeKind = 'stopped' | 'notConfigured' | 'unauthenticated' | 'unsupported' | 'error';
 
 /**
@@ -19,7 +19,7 @@ export type NoticeModel = {
   /** A short label that tells the kind apart without colour, such as "Not signed in". */
   label: string;
   message: string;
-  /** The error of the last refresh, in English as logged; empty when there is none. */
+  /** Localized context for the last refresh, empty when there is none. */
   detail: string;
   action: NoticeAction;
   actionLabel: string;
@@ -39,7 +39,7 @@ export type CardModel = {
   /** When the values shown were read by the extension; null when none were read. */
   observedAtMs: number | null;
   refreshing: boolean;
-  notice: NoticeModel | null;
+  notices: NoticeModel[];
 };
 
 export type PanelModel = {

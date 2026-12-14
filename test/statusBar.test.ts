@@ -49,13 +49,14 @@ describe('windowLine', () => {
 
   it('describes an unknown value and a reset window', () => {
     expect(windowLine(usageWindow({ usedPercent: null, resetsAtMs: null }), NOW, t, formatDateTime)).toBe('5-hour limit: Unknown');
-    expect(windowLine(usageWindow({ resetsAtMs: NOW - HOUR }), NOW, tJa, formatDateTime)).toBe('5時間枠: 更新待ち');
+    expect(windowLine(usageWindow({ resetsAtMs: NOW - HOUR }), NOW, tJa, formatDateTime))
+      .toBe('5時間枠: 更新待ち · リセット日時: 12-14 05:00');
   });
 });
 
 describe('statusBarTooltip', () => {
   it('has every window, when it was read and the errors of each provider', () => {
-    const codex = okState([FIVE_HOUR, WEEKLY], 'codex', { status: 'error', error: 'initialize:\n\n# `timeout` $(x)' });
+    const codex = okState([FIVE_HOUR, WEEKLY], 'codex', { status: 'error', error: 'initialize: timeout', issue: 'codex-timeout' });
     expect(statusBarTooltip(view({ claude: EMPTY, codex }, { claude: true }), NOW, t, formatDateTime)).toBe(
       [
         '**Claude** · Refreshing…',
@@ -66,9 +67,16 @@ describe('statusBarTooltip', () => {
         '- 5\\-hour limit: 78% left · Resets in 2h 15m \\(12\\-14 08:15\\)\n- Weekly limit: 42% left · Resets in 3d 12h \\(12\\-17 18:00\\)',
         'Last updated: 1m ago',
         '$(warning) **Error**: Could not read the usage\\.',
-        'initialize: \\# \\`timeout\\` \\$\\(x\\)',
+        'The Codex CLI did not respond in time\\.',
       ].join('\n\n'),
     );
+  });
+
+  it('shows both the Claude setup problem and the stopped state', () => {
+    const claude = { ...EMPTY, status: 'notConfigured', autoRefreshStopped: true } as const;
+    const tooltip = statusBarTooltip(view({ claude }), NOW, tJa, formatDateTime);
+    expect(tooltip).toContain('**CLI が見つかりません**');
+    expect(tooltip).toContain('**自動更新を停止中**');
   });
 
   it('marks stale values', () => {
