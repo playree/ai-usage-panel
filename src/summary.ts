@@ -30,7 +30,9 @@ export function summarizeState(state: ProviderState, nowMs: number): string {
   const windows = state.snapshot?.windows ?? [];
   const details = windows.map((window) => describe(window, nowMs)).join(', ');
   const error = state.error === undefined ? '' : ` [${state.error}]`;
-  return details === '' ? `${state.status}${error}` : `${state.status}${error}: ${details}`;
+  const stopped = state.autoRefreshStopped === true ? ' (automatic refresh stopped)' : '';
+  const status = `${state.status}${error}${stopped}`;
+  return details === '' ? status : `${status}: ${details}`;
 }
 
 /** What a summary says apart from the relative times, to log a state only when its values change. */
@@ -44,5 +46,5 @@ export function stateKey(state: ProviderState): string {
     window.usedPercent,
     window.resetsAtMs,
   ]);
-  return JSON.stringify([state.status, state.error ?? null, windows]);
+  return JSON.stringify([state.status, state.error ?? null, state.autoRefreshStopped === true, windows]);
 }

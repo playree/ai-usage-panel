@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync }
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { prepareWorkDirectory } from '../../src/providers/codex/workDirectory';
+import { prepareWorkDirectory } from '../src/providers/workDirectory';
 
 let root: string;
 let workspace: string;

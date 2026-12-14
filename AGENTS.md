@@ -26,11 +26,12 @@ VS Code 拡張「AI Usage Panel」（`playree.ai-usage-panel`）。Claude Code �
 
 守ること:
 
-- 公式 CLI の仕組みだけを使う。Claude は Claude Code の StatusLine コマンドが受け取る JSON（`rate_limits`）、Codex は `codex app-server` の JSON-RPC（`account/rateLimits/read`）。MCP・外部サーバー・非公開 API・ブラウザーの Cookie・認証トークンの読み取りは使わない。
+- 公式 CLI の仕組みだけを使う。Claude は Claude Code CLI の `/usage` の構造化出力（`claude -p /usage --output-format stream-json` の `usage_report.rate_limits`。プロンプトは送らない）、Codex は `codex app-server` の JSON-RPC（`account/rateLimits/read`）。MCP・外部サーバー・非公開 API・ブラウザーの Cookie・認証トークンの読み取りは使わない。
+- `claude -p /usage` は shell を介さず、ワークスペースの外を作業ディレクトリにして `--no-session-persistence --safe-mode` を付けて起動する。実行前に検証済みのバージョン以上であることを確かめ、実行後に result の `local_command: "usage"`・`num_turns: 0`・`total_cost_usd: 0` を確かめる。確かめられなければ自動更新を止め、手動更新まで再開しない。
 - 更新のために AI へプロンプトを送らない（利用枠を消費する操作をしない）。
 - 取得できない値を推測しない。不明は不明として表示し、リセット時刻を過ぎた枠を残量 100% とみなさない。
 - プロンプト・会話・作業ディレクトリ・アカウント識別子（メールアドレス・アカウント ID）・トークンを保存もログ出力もしない。テレメトリーは持たない。
-- ユーザーの `~/.claude/settings.json` は、利用者が明示的にコマンドを実行したときだけ、確認とバックアップの後に変更する。ワークスペース由来の設定から任意のコマンドを実行しない。
+- Claude Code・Codex の設定ファイルは変更しない。実行する CLI のパスはユーザー設定と PATH からだけ決め、ワークスペース由来の設定から任意のコマンドを実行しない。
 
 ## コマンド
 

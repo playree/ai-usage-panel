@@ -40,6 +40,6 @@ export async function prepareWorkDirectory(
   if (!isAbsolute(temporaryRoot) || !outsideWorkspace(temporaryRoot)) return null;
   const temp = await realpath(temporaryRoot);
   if (!outsideWorkspace(temp)) return null;
-  const path = await mkdtemp(join(temp, 'ai-usage-panel-codex-'));
+  const path = await mkdtemp(join(temp, 'ai-usage-panel-'));
   return { path, cleanup: () => rm(path, { recursive: true, force: true }) };
 }

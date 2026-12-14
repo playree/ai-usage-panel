@@ -5,6 +5,7 @@ import {
   RefreshScheduler,
   refreshIntervalMs,
   type RefreshOutcome,
+  type RefreshTrigger,
 } from '../src/services/scheduler';
 
 const MINUTE = 60_000;
@@ -159,6 +160,100 @@ describe('RefreshScheduler', () => {
     s.setIntervalMs(1 * MINUTE);
     await vi.advanceTimersByTimeAsync(1 * MINUTE);
     expect(run).toHaveBeenCalledTimes(2);
+    s.dispose();
+  });
+
+  function triggered(outcomes: RefreshOutcome[], intervalMs = 5 * MINUTE) {
+    const triggers: RefreshTrigger[] = [];
+    const run = vi.fn(async (trigger: RefreshTrigger) => {
+      triggers.push(trigger);
+      return outcomes.shift() ?? 'success';
+    });
+    return { run, triggers, scheduler: new RefreshScheduler(run, intervalMs) };
+  }
+
+  it('tells the run whether the user asked for it', async () => {
+    const { triggers, scheduler: s } = triggered([]);
+    await s.refresh();
+    await s.refresh('manual');
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(triggers).toEqual(['auto', 'manual', 'auto']);
+    s.dispose();
+  });
+
+  it('keeps asking at the interval without backoff while halted, and only as automatic runs', async () => {
+    const { run, triggers, scheduler: s } = triggered(['halt', 'halt', 'halt', 'halt', 'success']);
+    await s.refresh();
+    expect(s.isHalted).toBe(true);
+    expect(s.consecutiveFailures).toBe(1);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(run).toHaveBeenCalledTimes(2);
+    // A new interval applies from now while halted.
+    s.setIntervalMs(1 * MINUTE);
+    await vi.advanceTimersByTimeAsync(1 * MINUTE);
+    expect(run).toHaveBeenCalledTimes(3);
+    // An automatic refresh (such as after a setting changed) stays halted.
+    await s.refreshAgain();
+    expect(s.isHalted).toBe(true);
+    expect(triggers).toEqual(['auto', 'auto', 'auto', 'auto']);
+    // The stop ended (for example, by a manual refresh in another window): the next automatic run reads.
+    await vi.advanceTimersByTimeAsync(1 * MINUTE);
+    expect(s.isHalted).toBe(false);
+    expect(s.consecutiveFailures).toBe(0);
+    expect(triggers).toEqual(['auto', 'auto', 'auto', 'auto', 'auto']);
+    s.dispose();
+  });
+
+  it('resumes after a manual refresh while halted', async () => {
+    const { triggers, scheduler: s } = triggered(['halt', 'success']);
+    await s.refresh();
+    await s.refresh('manual');
+    expect(s.isHalted).toBe(false);
+    expect(s.consecutiveFailures).toBe(0);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(triggers).toEqual(['auto', 'manual', 'auto']);
+    s.dispose();
+  });
+
+  it('runs a manual refresh again after it was interrupted', async () => {
+    const { triggers, scheduler: s } = triggered(['halt', 'interrupted', 'success']);
+    await s.refresh();
+    await s.refresh('manual');
+    expect(s.isHalted).toBe(true);
+    // For example after a setting changed under it.
+    await s.refreshAgain();
+    expect(triggers).toEqual(['auto', 'manual', 'manual']);
+    expect(s.isHalted).toBe(false);
+    s.dispose();
+  });
+
+  it('runs a manual refresh asked for during a halted automatic one after it', async () => {
+    let finish: (outcome: RefreshOutcome) => void = () => undefined;
+    const triggers: RefreshTrigger[] = [];
+    const run = vi.fn((trigger: RefreshTrigger) => {
+      triggers.push(trigger);
+      return new Promise<RefreshOutcome>((resolve) => (finish = resolve));
+    });
+    const s = new RefreshScheduler(run, 5 * MINUTE);
+    void s.refresh();
+    const manual = s.refresh('manual');
+    finish('halt');
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    finish('success');
+    await manual;
+    expect(triggers).toEqual(['auto', 'manual']);
+    s.dispose();
+  });
+
+  it('does not run a manual refresh again when the automatic one it shared read the values', async () => {
+    let finish: (outcome: RefreshOutcome) => void = () => undefined;
+    const run = vi.fn(() => new Promise<RefreshOutcome>((resolve) => (finish = resolve)));
+    const s = new RefreshScheduler(run, 5 * MINUTE);
+    void s.refresh();
+    const manual = s.refresh('manual');
+    finish('failure');
+    await manual;
+    expect(run).toHaveBeenCalledTimes(1);
     s.dispose();
   });
 

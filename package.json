@@ -54,6 +54,12 @@
           "maximum": 86400,
           "markdownDescription": "%config.refreshIntervalSeconds.description%"
         },
+        "aiUsagePanel.claude.executablePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "%config.claude.executablePath.description%"
+        },
         "aiUsagePanel.codex.executablePath": {
           "type": "string",
           "default": "",

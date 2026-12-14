@@ -43,7 +43,8 @@ export type UsageSnapshot = {
 /**
  * - `ok`: read now. `cached`: read from the cache, not yet refreshed.
  * - `notConfigured`: the CLI was not found. `unauthenticated`: not signed in, or the sign-in has expired.
- * - `unsupported`: signed in in a way that has no subscription limits (for example, a Codex API key).
+ * - `unsupported`: signed in in a way that has no subscription limits (for example, a Codex API key), or a CLI
+ *   version that is not known to read the limits safely (Claude Code older than the verified version).
  * - `error`: the last refresh failed; the snapshot, if any, is the last one read.
  */
 export type ProviderStatus = 'ok' | 'cached' | 'unknown' | 'notConfigured' | 'unauthenticated' | 'unsupported' | 'error';
@@ -53,4 +54,9 @@ export type ProviderState = {
   snapshot: UsageSnapshot | null;
   lastAttemptAtMs: number | null;
   error?: string;
+  /**
+   * Set when reading the limits may have used them (Claude `/usage` was not handled as a local command): the automatic
+   * refresh stays stopped until the next refresh on demand.
+   */
+  autoRefreshStopped?: boolean;
 };
