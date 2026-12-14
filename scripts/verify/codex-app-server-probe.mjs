@@ -109,6 +109,13 @@ createInterface({ input: child.stdout }).on('line', (line) => {
   }
 });
 
+// A write after app-server exited fails with EPIPE: record it and fail the pending requests
+// instead of crashing before the summary is printed.
+child.stdin.on('error', (error) => {
+  record('exit', { stdinError: String(error) });
+  failPending(`stdin error: ${error.message}`);
+});
+
 /** @param {unknown} message */
 function send(message) {
   record('sent', message);

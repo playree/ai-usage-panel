@@ -12,6 +12,7 @@
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { basename, resolve as resolvePath } from 'node:path';
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
@@ -31,11 +32,14 @@ function parseArgs(argv) {
 }
 
 const options = parseArgs(process.argv.slice(2));
+// A relative path with a separator is resolved against the caller's directory, before cwd changes.
+// A bare name such as `claude` is left to the PATH lookup.
+const claude = basename(options.claude) === options.claude ? options.claude : resolvePath(options.claude);
 const args = ['-p', '/usage', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--safe-mode'];
 
 /** @type {{ stdout: string, stderr: string, code: number | null, signal: string | null, error: string | null, timedOut: boolean }} */
 const run = await new Promise((resolve) => {
-  const child = spawn(options.claude, args, { cwd: options.cwd, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+  const child = spawn(claude, args, { cwd: options.cwd, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
   let stdout = '';
   let stderr = '';
   let timedOut = false;
@@ -44,6 +48,9 @@ const run = await new Promise((resolve) => {
   const finish = (/** @type {Omit<typeof run, 'stdout' | 'stderr' | 'timedOut'>} */ outcome) => {
     clearTimeout(timer);
     clearTimeout(killTimer);
+    // Let go of the pipes, which a descendant of claude may still hold open.
+    child.stdout.destroy();
+    child.stderr.destroy();
     resolve({ stdout, stderr, timedOut, ...outcome });
   };
   // SIGTERM first, then SIGKILL, and stop waiting even if the pipes stay open.
@@ -78,7 +85,7 @@ for (const line of run.stdout.split('\n')) {
 const report = messages.find((message) => message.type === 'assistant' && message.usage_report)?.usage_report;
 const result = messages.find((message) => message.type === 'result');
 const summary = {
-  claude: options.claude,
+  claude,
   exit: { code: run.code, signal: run.signal, error: run.error, timedOut: run.timedOut },
   messageTypes: messages.map((message) => [message.type, message.subtype].filter(Boolean).join(':')),
   unparsableLines: unparsable.length,

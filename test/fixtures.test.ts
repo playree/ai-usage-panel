@@ -46,10 +46,17 @@ const IDENTIFYING_KEYS = new Set([
   'worktree',
 ]);
 
+/** The fixed paths that scripts/verify/anonymize.mjs writes. Any other path may hold a real project name. */
+const PLACEHOLDER_PATHS = new Set([
+  '/home/user/project',
+  '/home/user/other',
+  '/home/user/.claude/projects/project/session.jsonl',
+]);
+
 function isPlaceholder(value: unknown): boolean {
   if (value === null) return true;
   if (Array.isArray(value)) return value.every(isPlaceholder);
-  return typeof value === 'string' && (/^<[a-z-]+>$/.test(value) || value.startsWith('/home/user/'));
+  return typeof value === 'string' && (/^<[a-z-]+>$/.test(value) || PLACEHOLDER_PATHS.has(value));
 }
 
 function collect(value: unknown, path: string, found: string[]): void {
