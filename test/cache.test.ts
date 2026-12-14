@@ -1,0 +1,207 @@
+import * as fsPromises from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { UsageSnapshot } from '../src/model';
+import { cacheDirectory, UsageCache, type CacheFs } from '../src/services/cache';
+
+describe('cacheDirectory', () => {
+  it('is under LOCALAPPDATA on Windows', () => {
+    expect(
+      cacheDirectory({
+        platform: 'win32',
+        env: { LOCALAPPDATA: 'C:\\Users\\user\\AppData\\Local' },
+        homedir: 'C:\\Users\\user',
+      }),
+    ).toBe('C:\\Users\\user\\AppData\\Local\\AIUsagePanel\\v1');
+  });
+
+  it('falls back to AppData\\Local of the home directory on Windows', () => {
+    for (const LOCALAPPDATA of [undefined, '', 'relative\\path']) {
+      expect(cacheDirectory({ platform: 'win32', env: { LOCALAPPDATA }, homedir: 'C:\\Users\\user' })).toBe(
+        'C:\\Users\\user\\AppData\\Local\\AIUsagePanel\\v1',
+      );
+    }
+  });
+
+  it('is under Library/Caches on macOS', () => {
+    expect(cacheDirectory({ platform: 'darwin', env: { XDG_STATE_HOME: '/state' }, homedir: '/Users/user' })).toBe(
+      '/Users/user/Library/Caches/AIUsagePanel/v1',
+    );
+  });
+
+  it('is under XDG_STATE_HOME on Linux', () => {
+    expect(cacheDirectory({ platform: 'linux', env: { XDG_STATE_HOME: '/state' }, homedir: '/home/user' })).toBe(
+      '/state/ai-usage-panel/v1',
+    );
+  });
+
+  it('falls back to ~/.local/state on Linux when XDG_STATE_HOME is unset, empty or relative', () => {
+    for (const XDG_STATE_HOME of [undefined, '', 'state']) {
+      expect(cacheDirectory({ platform: 'linux', env: { XDG_STATE_HOME }, homedir: '/home/user' })).toBe(
+        '/home/user/.local/state/ai-usage-panel/v1',
+      );
+    }
+  });
+});
+
+function snapshot(observedAtMs: number, usedPercent: number | null = 20): UsageSnapshot {
+  return {
+    schemaVersion: 1,
+    provider: 'claude',
+    windows: [{ id: 'session', kind: 'fiveHour', durationMinutes: 300, usedPercent, resetsAtMs: 1797230155000 }],
+    observedAtMs,
+    sourceUpdatedAtMs: null,
+  };
+}
+
+type Call = { op: keyof CacheFs; args: unknown[] };
+
+/** The real file operations, recorded; rename fails with renameErrors in turn before it succeeds. */
+function recordingFs(renameErrors: Array<string | undefined> = []): { fs: CacheFs; calls: Call[] } {
+  const calls: Call[] = [];
+  const fs: CacheFs = {
+    mkdir: (path, options) => (calls.push({ op: 'mkdir', args: [path, options] }), fsPromises.mkdir(path, options)),
+    readFile: (path, encoding) => (calls.push({ op: 'readFile', args: [path] }), fsPromises.readFile(path, encoding)),
+    writeFile: (path, data, options) => (
+      calls.push({ op: 'writeFile', args: [path, data, options] }), fsPromises.writeFile(path, data, options)
+    ),
+    rename: async (from, to) => {
+      calls.push({ op: 'rename', args: [from, to] });
+      const code = renameErrors.shift();
+      if (code !== undefined) throw Object.assign(new Error(code), { code });
+      await fsPromises.rename(from, to);
+    },
+    rm: (path, options) => (calls.push({ op: 'rm', args: [path] }), fsPromises.rm(path, options)),
+  };
+  return { fs, calls };
+}
+
+describe('UsageCache', () => {
+  let dir: string;
+  let root: string;
+
+  beforeEach(async () => {
+    root = await fsPromises.mkdtemp(join(tmpdir(), 'ai-usage-panel-test-'));
+    dir = join(root, 'ai-usage-panel', 'v1');
+  });
+
+  afterEach(async () => {
+    await fsPromises.rm(root, { recursive: true, force: true });
+  });
+
+  it('reads nothing before anything is written', async () => {
+    expect(await new UsageCache(dir).read('claude')).toBeNull();
+  });
+
+  it('writes a snapshot and reads it back', async () => {
+    const cache = new UsageCache(dir);
+    expect(await cache.write(snapshot(1000))).toBe('written');
+    expect(await cache.read('claude')).toEqual(snapshot(1000));
+    expect(await cache.read('codex')).toBeNull();
+    expect(await fsPromises.readdir(dir)).toEqual(['claude.json']);
+  });
+
+  it('writes to a temporary file in the same directory and renames it', async () => {
+    const { fs, calls } = recordingFs();
+    await new UsageCache(dir, { fs }).write(snapshot(1000));
+
+    const writes = calls.filter((call) => call.op === 'writeFile' || call.op === 'rename');
+    expect(writes.map((call) => call.op)).toEqual(['writeFile', 'rename']);
+    const [temporary] = writes[0].args as [string];
+    const [from, to] = writes[1].args as [string, string];
+    expect(to).toBe(join(dir, 'claude.json'));
+    expect(from).toBe(temporary);
+    expect(temporary).not.toBe(to);
+    expect(dirname(temporary)).toBe(dir);
+    expect(writes[0].args[2]).toMatchObject({ flag: 'wx', mode: 0o600 });
+  });
+
+  it('does not overwrite a newer observation with an older one', async () => {
+    const cache = new UsageCache(dir);
+    await cache.write(snapshot(2000, 30));
+    expect(await cache.write(snapshot(1000, 10))).toBe('skipped');
+    expect(await cache.read('claude')).toEqual(snapshot(2000, 30));
+  });
+
+  it('overwrites a saved observation from the future (a clock that was ahead)', async () => {
+    let now = 10_000_000;
+    const cache = new UsageCache(dir, { now: () => now });
+    await cache.write(snapshot(now + 60_000, 30));
+    expect(await cache.write(snapshot(now, 10))).toBe('skipped');
+    await cache.write(snapshot(now + 24 * 3_600_000, 30));
+    now += 5 * 60_000;
+    expect(await cache.write(snapshot(now, 10))).toBe('written');
+    expect(await cache.read('claude')).toEqual(snapshot(now, 10));
+  });
+
+  it('overwrites an older observation with a newer one', async () => {
+    const cache = new UsageCache(dir);
+    await cache.write(snapshot(1000, 10));
+    expect(await cache.write(snapshot(2000, 30))).toBe('written');
+    expect(await cache.read('claude')).toEqual(snapshot(2000, 30));
+  });
+
+  it('does not let an older observation win when writes overlap', async () => {
+    const cache = new UsageCache(dir);
+    const results = await Promise.all([cache.write(snapshot(2000, 30)), cache.write(snapshot(1000, 10))]);
+    expect(results).toEqual(['written', 'skipped']);
+    expect(await cache.read('claude')).toEqual(snapshot(2000, 30));
+  });
+
+  it('keeps only the fields of the snapshot', async () => {
+    const cache = new UsageCache(dir);
+    await cache.write({ ...snapshot(1000), email: 'someone', cwd: '/home/user/project' } as UsageSnapshot);
+    const text = await fsPromises.readFile(join(dir, 'claude.json'), 'utf8');
+    expect(JSON.parse(text)).toEqual(snapshot(1000));
+  });
+
+  it('rejects an invalid snapshot', async () => {
+    await expect(new UsageCache(dir).write({ ...snapshot(Number.NaN) })).rejects.toThrow(TypeError);
+  });
+
+  it.each([
+    ['invalid JSON', '{"schemaVersion":1,'],
+    ['an empty file', ''],
+    ['another schema version', JSON.stringify({ ...snapshot(1000), schemaVersion: 2 })],
+    ['the snapshot of another provider', JSON.stringify({ ...snapshot(1000), provider: 'codex' })],
+  ])('reads null from %s and can overwrite it', async (_name, text) => {
+    await fsPromises.mkdir(dir, { recursive: true });
+    await fsPromises.writeFile(join(dir, 'claude.json'), text);
+    const cache = new UsageCache(dir);
+    expect(await cache.read('claude')).toBeNull();
+    expect(await cache.write(snapshot(1))).toBe('written');
+    expect(await cache.read('claude')).toEqual(snapshot(1));
+  });
+
+  it('retries a failed rename on Windows', async () => {
+    const { fs, calls } = recordingFs(['EPERM', 'EBUSY', 'EACCES']);
+    const delays: number[] = [];
+    const cache = new UsageCache(dir, { platform: 'win32', fs, sleep: async (ms) => void delays.push(ms) });
+    expect(await cache.write(snapshot(1000))).toBe('written');
+    expect(calls.filter((call) => call.op === 'rename')).toHaveLength(4);
+    expect(delays).toEqual([50, 100, 200]);
+    expect(await cache.read('claude')).toEqual(snapshot(1000));
+  });
+
+  it('gives up on Windows after a few retries and removes the temporary file', async () => {
+    const { fs, calls } = recordingFs(Array(10).fill('EPERM'));
+    const cache = new UsageCache(dir, { platform: 'win32', fs, sleep: async () => undefined });
+    await expect(cache.write(snapshot(1000))).rejects.toMatchObject({ code: 'EPERM' });
+    expect(calls.filter((call) => call.op === 'rename')).toHaveLength(5);
+    expect(await fsPromises.readdir(dir)).toEqual([]);
+  });
+
+  it('does not retry on other platforms or for other errors', async () => {
+    for (const [platform, code] of [
+      ['linux', 'EPERM'],
+      ['win32', 'ENOSPC'],
+    ] as const) {
+      const { fs, calls } = recordingFs([code]);
+      const cache = new UsageCache(dir, { platform, fs, sleep: async () => undefined });
+      await expect(cache.write(snapshot(1000))).rejects.toMatchObject({ code });
+      expect(calls.filter((call) => call.op === 'rename')).toHaveLength(1);
+      expect(await fsPromises.readdir(dir)).toEqual([]);
+    }
+  });
+});
