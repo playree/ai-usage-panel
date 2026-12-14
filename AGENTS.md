@@ -38,7 +38,7 @@ VS Code 拡張「AI Usage Panel」（`playree.ai-usage-panel`）。Claude Code �
 ```sh
 pnpm build        # esbuild で dist/extension.js を出力
 pnpm watch        # 監視ビルド
-pnpm typecheck    # tsc --noEmit（src, test, scripts）
+pnpm typecheck    # tsc --noEmit（src, test, scripts, esbuild.mjs。.mjs も checkJs で検査）
 pnpm test         # vitest run
 pnpm exec vitest run test/packageJson.test.ts -t 'テスト名の一部'   # 単一テスト
 pnpm package      # vsce で .vsix を作成（vscode:prepublish で production ビルドも行う）

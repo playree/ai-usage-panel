@@ -15,8 +15,7 @@
   "homepage": "https://github.com/playree/ai-usage-panel#readme",
   "l10n": "./l10n",
   "engines": {
-    "vscode": "^1.100.0",
-    "node": ">=22"
+    "vscode": "^1.100.0"
   },
   "categories": [
     "Other"
@@ -47,7 +46,7 @@
     "package": "vsce package --no-dependencies"
   },
   "devDependencies": {
-    "@types/node": "^22.20.8",
+    "@types/node": "~20.19.43",
     "@types/vscode": "~1.100.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
