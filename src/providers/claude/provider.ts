@@ -5,7 +5,7 @@ import { errorCode } from '../../services/fileLock';
 import type { RefreshOutcome, RefreshTrigger } from '../../services/scheduler';
 import type { ExecutableResult } from '../executable';
 import { prepareWorkDirectory, type WorkDirectory } from '../workDirectory';
-import type { ClaudeRunGuard } from './runGuard';
+import { RunGuardBusyError, type ClaudeRunGuard } from './runGuard';
 import {
   checkLocalCommand,
   classifyMissingReport,
@@ -61,6 +61,8 @@ export type ClaudeProviderOptions = {
   killTimeoutMs?: number;
   /** The most stdout that is read; a process that writes more is stopped. */
   maxOutputBytes?: number;
+  /** How long a read waits for another window to release the lock. By default, as long as that window can hold it. */
+  lockWaitMs?: number;
 };
 
 export const USAGE_ARGS: readonly string[] = [
@@ -76,6 +78,8 @@ const DEFAULT_USAGE_TIMEOUT_MS = 30_000;
 const DEFAULT_VERSION_TIMEOUT_MS = 10_000;
 const DEFAULT_KILL_TIMEOUT_MS = 3_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024;
+/** Time for the work under the lock besides the CLI processes (finding the CLI, the directory and the marker). */
+const LOCK_WAIT_MARGIN_MS = 10_000;
 /** Spawn errors that mean the file cannot be run as the Claude Code CLI. */
 const NOT_RUNNABLE_CODES = new Set(['ENOENT', 'EACCES', 'ENOTDIR', 'EPERM', 'ENOEXEC']);
 const VERIFIED_VERSION = MIN_CLAUDE_VERSION.join('.');
@@ -135,6 +139,8 @@ export class ClaudeProvider {
   private readonly versionTimeoutMs: number;
   private readonly killTimeoutMs: number;
   private readonly maxOutputBytes: number;
+  /** How long a read waits for another window: as long as that window can hold the lock. */
+  private readonly lockWaitMs: number;
 
   constructor(private readonly options: ClaudeProviderOptions) {
     this.spawn = options.spawn ?? (nodeSpawn as SpawnClaude);
@@ -143,6 +149,8 @@ export class ClaudeProvider {
     this.versionTimeoutMs = options.versionTimeoutMs ?? DEFAULT_VERSION_TIMEOUT_MS;
     this.killTimeoutMs = options.killTimeoutMs ?? DEFAULT_KILL_TIMEOUT_MS;
     this.maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+    // Under the lock, `--version` and `/usage` each run until their timeout, then SIGTERM, SIGKILL and giving up.
+    this.lockWaitMs = options.lockWaitMs ?? this.versionTimeoutMs + this.usageTimeoutMs + 4 * this.killTimeoutMs + LOCK_WAIT_MARGIN_MS;
   }
 
   get currentState(): ProviderState {
@@ -243,14 +251,16 @@ export class ClaudeProvider {
         const stream = parseUsageStream(usage.stdout);
         const check = checkLocalCommand(stream.result);
         const exit = usage.timedOut ? 'timed out' : usage.overflowed ? 'too much output' : (usage.signal ?? `code ${usage.code}`);
-        const didNotFinish = usage.timedOut || usage.overflowed || (usage.code === null && usage.signal === null);
+        // Only an exit with a code is a finished run: a process ended by a signal (for example, stopped by restart()
+        // after it wrote the result) may not have finished.
+        const didNotFinish = usage.timedOut || usage.overflowed || usage.code === null;
         const unverified = !check.ok ? check.reason : didNotFinish ? 'the process did not finish' : null;
         if (unverified === null || (usage.spawnErrorCode !== null && !wasStopped)) {
           await guard.clearPending();
           stopped = false;
         }
         return { usage, stream, unverified, exit, executable, directory };
-      });
+      }, { maxWaitMs: this.lockWaitMs, cancelled: overtaken });
       if (read === null) {
         this.warnOnce('Claude: the automatic refresh is stopped until you refresh manually');
         return settle(this.state);
@@ -291,6 +301,9 @@ export class ClaudeProvider {
       if (error instanceof InterruptedError || overtaken()) {
         if (usageStarted && stopped) return failed('could not verify /usage before the refresh was interrupted');
         return null;
+      }
+      if (error instanceof RunGuardBusyError) {
+        return failed('another window is still reading the Claude usage');
       }
       if (error instanceof SetupError) {
         this.warnOnce(`Claude: ${error.detail}`);

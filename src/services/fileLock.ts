@@ -14,7 +14,18 @@ export interface LockFs {
 const WINDOWS_RETRY_DELAYS_MS = [50, 100, 200, 400];
 const RETRYABLE_WINDOWS_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
 const LOCK_RETRY_DELAY_MS = 50;
+/** The default wait for another holder: about 3 seconds, enough for a cache write. */
 const LOCK_MAX_RETRIES = 60;
+
+export type LockWaitOptions = {
+  /** How long to wait for another holder before failing with its error (EEXIST or ENOTEMPTY). */
+  maxWaitMs?: number;
+  /** Checked between attempts: when it returns true, the wait ends with LockWaitCancelledError. */
+  cancelled?: () => boolean;
+};
+
+/** The wait for the lock was cancelled before the lock was taken. */
+export class LockWaitCancelledError extends Error {}
 
 export function errorCode(error: unknown): unknown {
   return error !== null && typeof error === 'object' && 'code' in error ? error.code : undefined;
@@ -47,7 +58,10 @@ export class FileLock {
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   ) {}
 
-  async run<T>(target: string, operation: () => Promise<T>): Promise<T> {
+  async run<T>(target: string, operation: () => Promise<T>, options: LockWaitOptions = {}): Promise<T> {
+    const maxRetries = options.maxWaitMs === undefined
+      ? LOCK_MAX_RETRIES
+      : Math.max(0, Math.ceil(options.maxWaitMs / LOCK_RETRY_DELAY_MS));
     const lock = `${target}.lock`;
     const id = randomUUID();
     const candidate = `${lock}-${id}`;
@@ -64,7 +78,8 @@ export class FileLock {
         } catch (error) {
           const code = errorCode(error);
           const busy = code === 'EEXIST' || code === 'ENOTEMPTY' || this.isRetryableWindowsError(code);
-          if (!busy || attempt === LOCK_MAX_RETRIES) throw error;
+          if (!busy || attempt >= maxRetries) throw error;
+          if (options.cancelled?.() === true) throw new LockWaitCancelledError('the wait for the lock was cancelled');
           await this.clearAbandonedLock(lock);
           await this.sleep(LOCK_RETRY_DELAY_MS);
         }

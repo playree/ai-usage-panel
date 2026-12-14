@@ -5,7 +5,8 @@
 //   that is not JSON before the output), badLimits (limits is not an array), empty (limits is []), oldVersion,
 //   badVersion, nonzeroVersion, hangVersion, missingReport, badAuth, hang (never ends /usage),
 //   ignoreSigterm (hang, and keeps running after SIGTERM), flood (writes more
-//   than the provider reads), exitCode (ok output, then exit 1).
+//   than the provider reads), exitCode (ok output, then exit 1), slow (ok output after 3.5 seconds, longer than the
+//   default wait for a lock), hangAfterResult (ok output, then never ends).
 // Every mode writes a line with a path and an ID to stderr: the provider must count it, never log it.
 import { readFileSync } from 'node:fs';
 
@@ -111,6 +112,13 @@ if (args[0] === '--version') {
     case 'exitCode':
       print(ok);
       process.exitCode = 1;
+      break;
+    case 'slow':
+      setTimeout(() => print(ok), 3500);
+      break;
+    case 'hangAfterResult':
+      print(ok);
+      hang();
       break;
     default:
       print(ok);

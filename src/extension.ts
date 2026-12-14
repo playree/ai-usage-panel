@@ -90,7 +90,7 @@ export function activate(context: vscode.ExtensionContext): void {
     cache,
     log,
     runGuard: {
-      withLock: (operation) => claudeRunGuard.withLock(operation),
+      withLock: (operation, options) => claudeRunGuard.withLock(operation, options),
       isPending: async () => await claudeRunGuard.isPending() || context.globalState.get<boolean>(LEGACY_CLAUDE_HALT) === true,
       markPending: () => claudeRunGuard.markPending(),
       clearPending: async () => {

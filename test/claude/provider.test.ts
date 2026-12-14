@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -26,6 +26,8 @@ function isAlive(pid: number | undefined): boolean {
 type Harness = {
   provider: ClaudeProvider;
   children: ClaudeChild[];
+  /** What each child wrote to stdout so far. */
+  outputs: string[];
   spawns: Array<{ command: string; args: string[]; cwd: unknown; shell: unknown }>;
   writes: UsageSnapshot[];
   logs: string[];
@@ -62,10 +64,12 @@ function createHarness(
     workspaceFolders?: string[];
     usageTimeoutMs?: number;
     versionTimeoutMs?: number;
+    lockWaitMs?: number;
   } = {},
 ): Harness {
   let mode = options.mode ?? 'ok';
   const children: ClaudeChild[] = [];
+  const outputs: string[] = [];
   const spawns: Harness['spawns'] = [];
   const writes: UsageSnapshot[] = [];
   const logs: string[] = [];
@@ -77,7 +81,9 @@ function createHarness(
       ...spawnOptions,
       env: { ...process.env, FAKE_CLAUDE_MODE: mode },
     }) as ClaudeChild;
-    children.push(child);
+    const index = children.push(child) - 1;
+    outputs[index] = '';
+    child.stdout.on('data', (chunk: Buffer) => (outputs[index] += chunk.toString('utf8')));
     return child;
   };
   const provider = new ClaudeProvider({
@@ -104,9 +110,10 @@ function createHarness(
     versionTimeoutMs: options.versionTimeoutMs ?? 5000,
     killTimeoutMs: 200,
     maxOutputBytes: 128 * 1024,
+    lockWaitMs: options.lockWaitMs,
   });
   provider.onDidChangeState((state) => states.push(state));
-  const harness = { provider, children, spawns, writes, logs, states, guard, setMode: (next: string) => (mode = next) };
+  const harness = { provider, children, outputs, spawns, writes, logs, states, guard, setMode: (next: string) => (mode = next) };
   harnesses.push(harness);
   return harness;
 }
@@ -159,7 +166,7 @@ describe('ClaudeProvider', () => {
     const cwd = String(h.spawns[1].cwd);
     expect(cwd.startsWith(workspace)).toBe(false);
     expect(cwd).toContain('ai-usage-panel-');
-    expect(readdirSync(tmpdir()).some((name) => join(tmpdir(), name) === cwd)).toBe(false);
+    expect(existsSync(cwd)).toBe(false);
   });
 
   it.each([
@@ -202,6 +209,17 @@ describe('ClaudeProvider', () => {
     expect(h.provider.currentState).toMatchObject({ error: expect.stringContaining('no result') });
     expect(h.logs.some((line) => line.includes('timed out'))).toBe(true);
     await waitFor(() => !isAlive(h.children[1].pid));
+  });
+
+  it('keeps the automatic refresh stopped when /usage is ended by a signal after its result', async () => {
+    const h = createHarness({ mode: 'hangAfterResult', usageTimeoutMs: 60_000 });
+    const outcome = h.provider.refreshOutcome('auto');
+    await waitFor(() => h.outputs[1]?.includes('"type":"result"') === true);
+    await h.provider.restart();
+    expect(await outcome).toBe('halt');
+    expect(h.provider.currentState).toMatchObject({ error: expect.stringContaining('the process did not finish') });
+    expect(await h.guard.isPending()).toBe(true);
+    expect(await h.provider.refreshOutcome('auto')).toBe('halt');
   });
 
   it('kills a process that ignores SIGTERM after the timeout', async () => {
@@ -280,6 +298,52 @@ describe('ClaudeProvider', () => {
     expect(await firstOutcome).toBe('halt');
     expect(await secondOutcome).toBe('halt');
     expect(second.spawns).toEqual([]);
+  });
+
+  it('waits for a /usage of another window that takes longer than a cache write may wait', async () => {
+    const first = createHarness({ mode: 'slow' });
+    const second = createHarness();
+    const firstOutcome = first.provider.refreshOutcome('auto');
+    await waitFor(() => first.children.length === 2);
+    const secondOutcome = second.provider.refreshOutcome('manual');
+    expect(await firstOutcome).toBe('success');
+    expect(await secondOutcome).toBe('success');
+    expect(second.spawns.map(({ args }) => args)).toEqual([['--version'], [...USAGE_ARGS]]);
+  }, 15_000);
+
+  it('stops waiting for the lock of another window when it restarts or is disposed', async () => {
+    const first = createHarness({ mode: 'hang' });
+    const firstOutcome = first.provider.refreshOutcome('auto');
+    await waitFor(() => first.children.length === 2);
+    const second = createHarness();
+    const third = createHarness();
+    const restarted = second.provider.refreshOutcome('manual');
+    const disposed = third.provider.refreshOutcome('auto');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const start = Date.now();
+    await second.provider.restart();
+    await third.provider.dispose();
+    expect(await restarted).toBe('interrupted');
+    expect(await disposed).toBe('interrupted');
+    expect(Date.now() - start).toBeLessThan(1000);
+    expect([...second.spawns, ...third.spawns]).toEqual([]);
+    await first.provider.restart();
+    expect(await firstOutcome).toBe('halt');
+  });
+
+  it('fails without waiting forever when another window keeps the lock', async () => {
+    const h = createHarness({ lockWaitMs: 300 });
+    let release: () => void = () => undefined;
+    const held = h.guard.withLock(() => new Promise<void>((resolve) => (release = resolve)));
+    await waitFor(() => existsSync(join(root, 'state', 'claude-usage.pending.lock')));
+    try {
+      expect(await h.provider.refreshOutcome('auto')).toBe('failure');
+      expect(h.provider.currentState.error).toBe('another window is still reading the Claude usage');
+      expect(h.spawns).toEqual([]);
+    } finally {
+      release();
+      await held;
+    }
   });
 
   it('allows the next window to run after the previous result is verified', async () => {
