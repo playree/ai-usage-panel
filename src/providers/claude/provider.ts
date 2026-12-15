@@ -98,8 +98,11 @@ type RunResult = {
   overflowed: boolean;
 };
 
-/** A process that is running: stop() ends it (SIGTERM, then SIGKILL), and done resolves when it has ended. */
-type RunningProcess = { stop: () => void; done: Promise<RunResult> };
+/**
+ * A process that is running: stop() ends it (SIGTERM, then SIGKILL), and done resolves when it has ended. restart()
+ * stops only the processes with stopOnRestart: a `/usage` that has started runs to its end, so that it can be verified.
+ */
+type RunningProcess = { stop: () => void; done: Promise<RunResult>; stopOnRestart: boolean };
 
 /** The refresh was overtaken by restart() or dispose(): its result is dropped. */
 class InterruptedError extends Error {}
@@ -199,12 +202,16 @@ export class ClaudeProvider {
     return state.status === 'error' ? 'failure' : 'success';
   }
 
-  /** Stops a running read after a setting changed. An unverified /usage still halts automatic refresh. */
+  /**
+   * Drops a running read after a setting changed. A version or authentication check is stopped; a `/usage` that has
+   * started is left to finish, so that it is still verified (its values are dropped). Stopping it would leave it
+   * unverified and stop the automatic refresh.
+   */
   restart(): Promise<void> {
     this.generation++;
     this.loggedWarnings.clear();
     this.loggedCli = '';
-    return this.stopProcesses();
+    return this.stopProcesses('restart');
   }
 
   /** Prevents any further spawns by the current refresh. An active /usage can finish and be verified. */
@@ -216,7 +223,7 @@ export class ClaudeProvider {
   async dispose(): Promise<void> {
     this.disposed = true;
     this.listeners.clear();
-    await this.stopProcesses();
+    await this.stopProcesses('all');
     await this.inFlight;
   }
 
@@ -273,7 +280,7 @@ export class ClaudeProvider {
           throw new InterruptedError();
         }
         usageStarted = true;
-        const usage = await this.run(executable, [...USAGE_ARGS], directory.path, this.usageTimeoutMs);
+        const usage = await this.run(executable, [...USAGE_ARGS], directory.path, this.usageTimeoutMs, false);
         const stream = parseUsageStream(usage.stdout);
         const check = checkLocalCommand(stream.result);
         const exit = usage.timedOut ? 'timed out' : usage.overflowed ? 'too much output' : (usage.signal ?? `code ${usage.code}`);
@@ -424,8 +431,12 @@ export class ClaudeProvider {
     }
   }
 
-  /** Runs the CLI without a shell and collects its stdout (up to the limit) and the number of stderr lines. */
-  private run(command: string, args: string[], cwd: string, timeoutMs: number): Promise<RunResult> {
+  /**
+   * Runs the CLI without a shell and collects its stdout (up to the limit) and the number of stderr lines.
+   *
+   * @param stopOnRestart Whether restart() stops the process (dispose() always does).
+   */
+  private run(command: string, args: string[], cwd: string, timeoutMs: number, stopOnRestart = true): Promise<RunResult> {
     let child: ClaudeChild;
     try {
       child = this.spawn(command, args, { cwd, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -513,14 +524,14 @@ export class ClaudeProvider {
       });
       child.on('close', (code, signal) => finish(code, signal));
     });
-    const running: RunningProcess = { stop: () => stop(), done };
+    const running: RunningProcess = { stop: () => stop(), done, stopOnRestart };
     this.running.add(running);
     void done.finally(() => this.running.delete(running));
     return done;
   }
 
-  private async stopProcesses(): Promise<void> {
-    const processes = [...this.running];
+  private async stopProcesses(scope: 'restart' | 'all'): Promise<void> {
+    const processes = [...this.running].filter((process) => scope === 'all' || process.stopOnRestart);
     for (const process of processes) process.stop();
     await Promise.all(processes.map((process) => process.done));
   }

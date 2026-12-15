@@ -203,12 +203,17 @@ export class CodexProvider {
     return state;
   }
 
-  /** Shows the limits at once and saves them in the background (the cache writes them in call order). */
+  /**
+   * Shows the limits at once and saves them in the background (the cache writes them in call order). Limits without
+   * any window are shown as unknown and leave the prior values in the cache.
+   */
   private publish(limits: CodexLimits, attemptAtMs: number | null): ProviderState {
     const snapshot = toSnapshot(limits, this.now());
-    this.options.cache.write(snapshot).catch((error: unknown) => {
-      this.options.log.warn(`Codex: could not save the cache (${errorCode(error) ?? 'unknown error'})`);
-    });
+    if (snapshot.windows.length > 0) {
+      this.options.cache.write(snapshot).catch((error: unknown) => {
+        this.options.log.warn(`Codex: could not save the cache (${errorCode(error) ?? 'unknown error'})`);
+      });
+    }
     return this.setState({
       status: snapshot.windows.length === 0 ? 'unknown' : 'ok',
       snapshot,

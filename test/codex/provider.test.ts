@@ -340,6 +340,12 @@ describe('CodexProvider', () => {
     expect(h.spawns).toEqual([]);
   });
 
+  it('shows limits without windows as unknown without replacing the saved values', async () => {
+    const h = createHarness({ mode: 'noWindows' });
+    expect(await h.provider.refresh()).toMatchObject({ status: 'unknown', snapshot: { windows: [] } });
+    expect(h.writes).toEqual([]);
+  });
+
   it('shows the cached snapshot until the first refresh', async () => {
     const cached: UsageSnapshot = {
       schemaVersion: 1,

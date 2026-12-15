@@ -153,11 +153,16 @@ export function activate(context: vscode.ExtensionContext): void {
     ),
     interval(),
   );
+  // Called by deactivate() and by the disposal of the subscriptions: it runs once, and both wait for the same end.
+  let stopping: Promise<void> | undefined;
   const stop = (): Promise<void> => {
-    manager.dispose();
-    codexScheduler.dispose();
-    claudeScheduler.dispose();
-    return Promise.all([codex.dispose(), claude.dispose()]).then(() => undefined);
+    stopping ??= (() => {
+      manager.dispose();
+      codexScheduler.dispose();
+      claudeScheduler.dispose();
+      return Promise.all([codex.dispose(), claude.dispose()]).then(() => undefined);
+    })();
+    return stopping;
   };
   stopProviders = stop;
   context.subscriptions.push({ dispose: () => void stop() });
