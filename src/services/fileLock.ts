@@ -8,7 +8,6 @@ export interface LockFs {
   rename(oldPath: string, newPath: string): Promise<void>;
   rmdir(path: string): Promise<void>;
   stat(path: string): Promise<{ mtimeMs: number }>;
-  utimes(path: string, atime: Date, mtime: Date): Promise<void>;
 }
 
 /**
@@ -19,10 +18,10 @@ const RETRYABLE_WINDOWS_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
 const LOCK_RETRY_DELAY_MS = 50;
 /** The default wait for another holder: about 3 seconds, enough for a cache write. */
 const LOCK_MAX_RETRIES = 60;
-/** How often a holder updates the time of its owner directory, to show that it still holds the lock. */
+/** How often a holder publishes a new name for its owner directory. */
 const HEARTBEAT_MS = 30_000;
 /**
- * A lock whose owner directory was not updated for this long may have been left by a holder that ended without
+ * A lock whose heartbeat was not updated for this long may have been left by a holder that ended without
  * releasing it, while another process got its PID. No holder keeps a lock this long anyway: a Claude usage run keeps
  * it about a minute at most, a cache write a few milliseconds.
  */
@@ -51,23 +50,26 @@ export type LockWaitOptions = {
 export class LockWaitCancelledError extends Error {}
 
 /**
- * Owner directories of locks that this process finished with but could not remove (for example, a permission error).
- * They are removed before the next lock is taken. A lock of this process that is still in use is not in this set, so
- * it is never removed by mistake: neither its PID nor its age makes it abandoned.
+ * Track the locks this process is actually holding across FileLock instances. Its PID may also be on a lock left
+ * by a previous process.
  */
+const activeHolders = new Set<string>();
+/** Owner directories this process finished with but could not remove. The next acquisition can remove them. */
 const unreleasedOwners = new Set<string>();
 
-/** The PID in the name of an owner directory (`<pid>-<uuid>`), or null. */
-function ownerPid(owner: string): number | null {
-  const match = /^(\d+)-[\da-f-]{36}$/.exec(owner);
+type LockOwner = { holder: string; pid: number; updatedAtMs: number | null };
+
+/** The stable `<pid>-<uuid>` and optional `-<updatedAtMs>-<sequence>` from the owner directory name. */
+function parseOwner(owner: string): LockOwner | null {
+  const match = /^((\d+)-[\da-f-]{36})(?:-(\d+)-\d+)?$/.exec(owner);
   if (match === null) return null;
-  const pid = Number(match[1]);
-  return Number.isSafeInteger(pid) && pid > 0 && pid <= 0x7fffffff ? pid : null;
+  const pid = Number(match[2]);
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff) return null;
+  return { holder: match[1], pid, updatedAtMs: match[3] === undefined ? null : Number(match[3]) };
 }
 
-function lockOwnerExited(owner: string): boolean {
-  const pid = ownerPid(owner);
-  if (pid === null || pid === process.pid) return false;
+function lockOwnerExited(pid: number): boolean {
+  if (pid === process.pid) return false;
   try {
     process.kill(pid, 0);
     return false;
@@ -78,10 +80,9 @@ function lockOwnerExited(owner: string): boolean {
 
 export class FileLock {
   /**
-   * For each lock, the owner that looks stale: its time and when this process first saw it so (monotonic). One entry
-   * per lock path, replaced when the owner or its time changes.
+   * For each lock, the name that looks stale, its time, and when this process first saw it so (monotonic).
    */
-  private readonly suspects = new Map<string, { ownerDirectory: string; mtimeMs: number; sinceMs: number }>();
+  private readonly suspects = new Map<string, { ownerDirectory: string; updatedAtMs: number; sinceMs: number }>();
 
   constructor(
     private readonly fs: LockFs,
@@ -98,9 +99,14 @@ export class FileLock {
     const lock = `${target}.lock`;
     const id = randomUUID();
     const candidate = `${lock}-${id}`;
-    const owner = `${process.pid}-${id}`;
+    const holder = `${process.pid}-${id}`;
+    let sequence = 0;
+    const nextOwner = (): string => `${holder}-${Date.now()}-${sequence++}`;
+    let owner = nextOwner();
     let ownedDirectory = candidate;
     let heartbeat: NodeJS.Timeout | undefined;
+    let renewal: Promise<void> | undefined;
+    activeHolders.add(holder);
     try {
       // Publish a nonempty directory atomically. Renaming cannot replace another writer's nonempty lock.
       await this.fs.mkdir(path.join(candidate, owner), { recursive: true, mode: 0o700 });
@@ -117,9 +123,9 @@ export class FileLock {
           if (!busy) throw error;
           if (options.cancelled?.() === true) throw new LockWaitCancelledError('the wait for the lock was cancelled');
           if (options.waitForEachHolder !== true && waits >= maxRetries) throw error;
-          const holder = await this.clearAbandonedLock(lock);
-          if (options.waitForEachHolder === true && holder !== null && holder !== lastHolder) {
-            lastHolder = holder;
+          const currentHolder = await this.clearAbandonedLock(lock);
+          if (options.waitForEachHolder === true && currentHolder !== null && currentHolder !== lastHolder) {
+            lastHolder = currentHolder;
             waits = 0;
           }
           if (waits >= maxRetries) throw error;
@@ -127,19 +133,26 @@ export class FileLock {
           await this.sleep(LOCK_RETRY_DELAY_MS);
         }
       }
-      // The owner directory was made before the wait. Its time tells the others that the lock is held: it is updated
-      // now and while the operation runs. A failure is left to show later as a stale lock.
-      const touch = (): Promise<void> => {
-        const now = new Date();
-        return this.fs.utimes(path.join(lock, owner), now, now).catch(() => undefined);
+      // Refresh the time from before the wait. Each renewal renames the exact directory that a contender would
+      // remove. If renewal wins, the contender's old name is gone; if removal wins, the owner cannot renew it.
+      const renew = async (): Promise<void> => {
+        const next = nextOwner();
+        await this.withWindowsRetry(() => this.fs.rename(path.join(lock, owner), path.join(lock, next)));
+        owner = next;
       };
-      await touch();
-      heartbeat = setInterval(() => void touch(), HEARTBEAT_MS);
+      await renew();
+      heartbeat = setInterval(() => {
+        renewal ??= renew().catch(() => undefined).finally(() => {
+          renewal = undefined;
+        });
+      }, HEARTBEAT_MS);
       heartbeat.unref?.();
       return await operation();
     } finally {
       clearInterval(heartbeat);
+      await renewal;
       await this.releaseLock(ownedDirectory, owner, ownedDirectory === lock);
+      activeHolders.delete(holder);
     }
   }
 
@@ -169,10 +182,13 @@ export class FileLock {
       return null;
     }
     if (owners.length === 1) {
-      const ownerDirectory = path.join(lock, owners[0]);
-      const abandoned =
-        unreleasedOwners.has(ownerDirectory) || lockOwnerExited(owners[0]) || (await this.isStale(lock, owners[0]));
-      if (!abandoned) return owners[0];
+      const name = owners[0];
+      const ownerDirectory = path.join(lock, name);
+      const owner = parseOwner(name);
+      if (!unreleasedOwners.has(ownerDirectory)) {
+        if (owner === null || activeHolders.has(owner.holder)) return owner?.holder ?? name;
+        if (!lockOwnerExited(owner.pid) && !(await this.isStale(lock, ownerDirectory, owner))) return owner.holder;
+      }
       this.suspects.delete(lock);
       await this.removeEmptyDirectory(ownerDirectory);
       unreleasedOwners.delete(ownerDirectory);
@@ -187,26 +203,27 @@ export class FileLock {
   }
 
   /**
-   * Whether a lock of another process was not updated for STALE_LOCK_MS, and has stayed so for STALE_CONFIRM_MS since
-   * this process first saw it. An owner directory that is gone was just released; one that cannot be read otherwise
-   * (on Windows, while it is being removed) is waited for.
+   * An old heartbeat must stay unchanged for STALE_CONFIRM_MS. Legacy locks could renew in place, so age alone
+   * cannot show that one with a live PID in another process is safe to take over. For our own PID, the caller has
+   * already checked that this process is not holding it.
    */
-  private async isStale(lock: string, owner: string): Promise<boolean> {
-    if (ownerPid(owner) === process.pid) return false;
-    const ownerDirectory = path.join(lock, owner);
-    let mtimeMs: number;
-    try {
-      mtimeMs = (await this.fs.stat(ownerDirectory)).mtimeMs;
-    } catch (error) {
-      return errorCode(error) === 'ENOENT';
+  private async isStale(lock: string, ownerDirectory: string, owner: LockOwner): Promise<boolean> {
+    let updatedAtMs = owner.updatedAtMs;
+    if (updatedAtMs === null) {
+      if (owner.pid !== process.pid) return false;
+      try {
+        updatedAtMs = (await this.fs.stat(ownerDirectory)).mtimeMs;
+      } catch (error) {
+        return errorCode(error) === 'ENOENT';
+      }
     }
-    if (Date.now() - mtimeMs <= STALE_LOCK_MS) {
+    if (Date.now() - updatedAtMs <= STALE_LOCK_MS) {
       this.suspects.delete(lock);
       return false;
     }
     const suspect = this.suspects.get(lock);
-    if (suspect === undefined || suspect.ownerDirectory !== ownerDirectory || suspect.mtimeMs !== mtimeMs) {
-      this.suspects.set(lock, { ownerDirectory, mtimeMs, sinceMs: this.monotonicNow() });
+    if (suspect === undefined || suspect.ownerDirectory !== ownerDirectory || suspect.updatedAtMs !== updatedAtMs) {
+      this.suspects.set(lock, { ownerDirectory, updatedAtMs, sinceMs: this.monotonicNow() });
       return false;
     }
     return this.monotonicNow() - suspect.sinceMs >= STALE_CONFIRM_MS;
