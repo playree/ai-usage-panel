@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b3345"/>
+      <stop offset="1" stop-color="#161b26"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#background)"/>
+  <!-- The 5-hour limit -->
+  <rect x="40" y="68" width="176" height="40" rx="20" fill="#ffffff" fill-opacity="0.14"/>
+  <rect x="40" y="68" width="124" height="40" rx="20" fill="#3fca7a"/>
+  <!-- The weekly limit -->
+  <rect x="40" y="148" width="176" height="40" rx="20" fill="#ffffff" fill-opacity="0.14"/>
+  <rect x="40" y="148" width="64" height="40" rx="20" fill="#f2c94c"/>
+</svg>

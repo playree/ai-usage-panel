@@ -44,9 +44,12 @@ pnpm typecheck    # tsc --noEmit（src, test, scripts, esbuild.mjs。.mjs も ch
 pnpm test         # vitest run
 pnpm exec vitest run test/packageJson.test.ts -t 'テスト名の一部'   # 単一テスト
 pnpm package      # vsce で .vsix を作成（vscode:prepublish で production ビルドも行う）
+pnpm screenshots  # images/ のアイコン（icon.svg → icon.png）と README のスクリーンショットを作り直す（headless Chromium）
 ```
 
 バンドルの設定は [scripts/build-options.mjs](scripts/build-options.mjs) の `buildOptions` にある。npm の依存は esbuild でバンドルするので `devDependencies` に置き、vsix には `node_modules` を入れない（`--no-dependencies`）。
+
+リリースの手順は [docs/releasing.md](docs/releasing.md) にある。
 
 CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）は main への push と PR で `typecheck`・`test`・`package` を実行し、.vsix を成果物としてアップロードする。
 

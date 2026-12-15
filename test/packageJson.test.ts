@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const readJson = (path: string): unknown => JSON.parse(readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'));
@@ -72,4 +72,12 @@ describe('package.json', () => {
       expect(contributes.menus.commandPalette.some((entry) => entry.command === id)).toBe(false);
     },
   );
+
+  it('has an icon that is packaged', () => {
+    const { icon } = readJson('package.json') as { icon?: string };
+    expect(icon).toBe('images/icon.png');
+    expect(existsSync(new URL(`../${icon}`, import.meta.url))).toBe(true);
+    const ignore = readFileSync(new URL('../.vscodeignore', import.meta.url), 'utf8').split(/\r?\n/);
+    expect(ignore).toContain(`!${icon}`);
+  });
 });
