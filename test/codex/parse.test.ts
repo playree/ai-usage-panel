@@ -179,6 +179,18 @@ describe('parseRateLimits and toSnapshot', () => {
     }
   });
 
+  it('reads rateLimits for the main limits when the buckets have no codex one', () => {
+    for (const limitId of ['codex', null]) {
+      const spark = rateLimitSnapshot('codex_spark', { limitName: 'Spark', primary: window(40, 300, 1797230155) });
+      const limits = parseRateLimits({
+        rateLimits: rateLimitSnapshot(limitId, { primary: window(7, 300, 1797230155) }),
+        rateLimitsByLimitId: { codex_spark: spark },
+      });
+      expect(limits?.main).toMatchObject({ id: 'codex', primary: { usedPercent: 7 } });
+      expect(limits?.others.map(({ id }) => id)).toEqual(['codex_spark']);
+    }
+  });
+
   it('keeps the main limit unknown when the multi-bucket response contains only another bucket', () => {
     const spark = rateLimitSnapshot('codex_spark', { limitName: 'Spark' });
     const limits = parseRateLimits({ rateLimits: spark, rateLimitsByLimitId: { codex_spark: spark } });
