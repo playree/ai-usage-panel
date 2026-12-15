@@ -15,29 +15,29 @@ const codexOk = okState([usageWindow({ usedPercent: 36 }), usageWindow({ ...WEEK
 
 describe('statusBarText', () => {
   it('shows the 5-hour and the weekly limit left of each provider', () => {
-    expect(statusBarText(view({ claude: claudeOk, codex: codexOk }), NOW)).toBe('Claude:[78%/42%] Codex:[64%/85%]');
+    expect(statusBarText(view({ claude: claudeOk, codex: codexOk }), NOW)).toBe('Claude:[ 78% / 42% ] Codex:[ 64% / 85% ]');
   });
 
   it('shows — for a value that is unknown, missing or reset and not read again', () => {
     const codex = okState([usageWindow({ usedPercent: null }), usageWindow({ ...WEEKLY, resetsAtMs: NOW - MINUTE })]);
-    expect(statusBarText(view({ claude: EMPTY, codex }), NOW)).toBe('Claude:[—/—] Codex:[—/—]');
-    expect(statusBarText(view({ codex: okState([WEEKLY]) }), NOW)).toBe('Claude:[—/—] Codex:[—/42%]');
+    expect(statusBarText(view({ claude: EMPTY, codex }), NOW)).toBe('Claude:[ — / — ] Codex:[ — / — ]');
+    expect(statusBarText(view({ codex: okState([WEEKLY]) }), NOW)).toBe('Claude:[ — / — ] Codex:[ — / 42% ]');
   });
 
   it('marks the values older than the threshold with ~', () => {
     const stale = okState([FIVE_HOUR, WEEKLY], 'codex', { status: 'cached' });
     stale.snapshot = { ...stale.snapshot!, observedAtMs: NOW - 16 * MINUTE };
-    expect(statusBarText(view({ codex: stale }), NOW)).toBe('Claude:[—/—] Codex:[~78%/~42%]');
-    expect(statusBarText(view({ codex: stale }), NOW, 20 * MINUTE)).toBe('Claude:[—/—] Codex:[78%/42%]');
+    expect(statusBarText(view({ codex: stale }), NOW)).toBe('Claude:[ — / — ] Codex:[ ~78% / ~42% ]');
+    expect(statusBarText(view({ codex: stale }), NOW, 20 * MINUTE)).toBe('Claude:[ — / — ] Codex:[ 78% / 42% ]');
   });
 
   it('does not show 100% for a window that has been reset', () => {
     const codex = okState([usageWindow({ usedPercent: 99, resetsAtMs: NOW }), WEEKLY]);
-    expect(statusBarText(view({ codex }), NOW)).toBe('Claude:[—/—] Codex:[—/42%]');
+    expect(statusBarText(view({ codex }), NOW)).toBe('Claude:[ — / — ] Codex:[ — / 42% ]');
   });
 
   it('leaves out the providers not asked for', () => {
-    expect(statusBarText(view({ codex: codexOk }), NOW, undefined, ['codex'])).toBe('Codex:[64%/85%]');
+    expect(statusBarText(view({ codex: codexOk }), NOW, undefined, ['codex'])).toBe('Codex:[ 64% / 85% ]');
   });
 });
 

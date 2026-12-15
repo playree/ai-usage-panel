@@ -10,7 +10,7 @@
   "command.refreshing.title": "Refreshing Usage…",
   "command.openPanel.title": "Open Panel",
   "command.openSettings.title": "Open Settings",
-  "config.statusBar.enabled.description": "Show the remaining 5-hour and weekly limits of Claude and Codex in the status bar, such as `Claude:[78%/42%] Codex:[64%/85%]`. Click it to open the panel.",
+  "config.statusBar.enabled.description": "Show the remaining 5-hour and weekly limits of Claude and Codex in the status bar, such as `Claude:[ 78% / 42% ] Codex:[ 64% / 85% ]`. Click it to open the panel.",
   "command.openDiagnostics.title": "Open Diagnostics",
   "config.claude.enabled.description": "Read and show the usage limits of Claude Code. Turning it off prevents new `claude` processes and hides Claude from the panel and status bar. A usage check already running can finish.",
   "config.codex.enabled.description": "Read and show the usage limits of Codex. When off, `codex` is not started and Codex is left out of the panel and the status bar.",
