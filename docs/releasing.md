@@ -2,7 +2,7 @@
 
 拡張機能は VS Code Marketplace（publisher `playree`）にだけ出す（Open VSX には出さない）。バージョンは package.json の `version`、GitHub Release のタグは `vX.Y.Z`。
 
-1. package.json の `version` を上げ、CHANGELOG.md の `Unreleased` をそのバージョン（`## X.Y.Z`）にして、PR で main に入れる。
+1. package.json の `version` を上げ、CHANGELOG.md の `Unreleased` をそのバージョン（`## X.Y.Z`）にして、PR で main に入れる。main の `version` と CHANGELOG がすでに出すバージョンになっているとき（初回の 0.1.0 など）は、この手順は済んでいるので 2 から始める。
    - README の画像（`images/icon.png`・`images/screenshot.png`・`images/screenshot.ja.png`）は `pnpm screenshots` で作り直せる（表示を変えたとき）。Playwright の Chromium（`pnpm exec playwright-core install chromium`）か `$CHROME_PATH` の Chrome と、日本語のフォント（Noto Sans CJK JP）が要る。
 2. main から GitHub Release（タグ `vX.Y.Z`、タイトルも `vX.Y.Z`、ノートは CHANGELOG のそのバージョンの内容）を作る。
 3. タグを checkout した変更のない作業ツリーで .vsix を作る（Release と同じコミットにするため）。作業ツリーはリポジトリの外に置く（中に置くと、元の作業ツリーの `pnpm test` がそのテストも集めてしまう）。

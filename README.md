@@ -92,7 +92,7 @@ Changes take effect without restarting VS Code.
 | `aiUsagePanel.claude.executablePath` | (empty) | The absolute path of the Claude Code CLI. Leave empty to find `claude` on PATH (the copy inside the Claude Code extension is not used). Only the user settings are read. A value in workspace settings is ignored. |
 | `aiUsagePanel.codex.enabled` | `true` | Read and show the usage limits of Codex. When off, `codex` is not started. Codex is also left out of the panel and the status bar. |
 | `aiUsagePanel.codex.executablePath` | (empty) | The absolute path of the Codex CLI. Leave empty to find `codex` on PATH. Only the user settings are read. A value in workspace settings is ignored. |
-| `aiUsagePanel.refreshIntervalSeconds` | `300` | How often to read the usage limits of Claude and Codex, in seconds. The minimum is 60. A smaller value is read as 60. After failures in a row, it tries again after 1 minute, then 2, 4… up to 30 minutes, instead of the interval. |
+| `aiUsagePanel.refreshIntervalSeconds` | `300` | How often to read the usage limits of Claude and Codex, in seconds. The minimum is 60. A smaller value is read as 60. After failures in a row, it tries again after 1 minute, then 2, 4… up to 30 minutes, instead of the interval. If a Claude read cannot be confirmed to be handled locally, Claude is not read automatically again until a manual refresh. |
 | `aiUsagePanel.staleAfterMinutes` | `15` | After how many minutes the values read last are shown as stale. |
 | `aiUsagePanel.statusBar.enabled` | `true` | Show the limits left in the status bar. |
 
