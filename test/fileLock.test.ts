@@ -66,17 +66,61 @@ describe('FileLock', () => {
     await held;
   });
 
-  it('takes a lock whose holder is running but took it more than 10 minutes ago (a reused PID)', async () => {
-    const owner = join(lock, holder());
-    await fs.mkdir(owner, { recursive: true });
-    const old = new Date(Date.now() - 11 * 60 * 1000);
-    await fs.utimes(owner, old, old);
-    expect(await new FileLock(fs).run(target, async () => 'ran', { maxWaitMs: 200 })).toBe('ran');
-    expect(await fs.readdir(dir)).toEqual([]);
+  describe('a lock not updated for more than 10 minutes', () => {
+    /** A holder in another process that is running (the parent of this test process), as after its PID was reused. */
+    const otherHolder = (): string => `${process.ppid}-${randomUUID()}`;
+    const elevenMinutesAgo = (): Date => new Date(Date.now() - 11 * 60_000);
+
+    /** A lock whose sleep moves a fake monotonic clock on by a minute, and runs onSleep. */
+    function lockWithClock(onSleep: () => Promise<void> = async () => undefined): FileLock {
+      let clock = 0;
+      const sleep = async (): Promise<void> => {
+        clock += 60_000;
+        await onSleep();
+      };
+      return new FileLock(fs, process.platform, sleep, () => clock);
+    }
+
+    it('is taken over once it has stayed so for 3 minutes (a reused PID)', async () => {
+      const owner = join(lock, otherHolder());
+      await fs.mkdir(owner, { recursive: true });
+      await fs.utimes(owner, elevenMinutesAgo(), elevenMinutesAgo());
+      expect(await lockWithClock().run(target, async () => 'ran', { maxWaitMs: 500 })).toBe('ran');
+      expect(await fs.readdir(dir)).toEqual([]);
+    });
+
+    it('is not taken over before 3 minutes', async () => {
+      const owner = join(lock, otherHolder());
+      await fs.mkdir(owner, { recursive: true });
+      await fs.utimes(owner, elevenMinutesAgo(), elevenMinutesAgo());
+      await expect(lockWithClock().run(target, async () => 'ran', { maxWaitMs: 100 }))
+        .rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/) });
+    });
+
+    it('is not taken over when its holder updates it meanwhile (after the machine slept)', async () => {
+      const owner = join(lock, otherHolder());
+      await fs.mkdir(owner, { recursive: true });
+      await fs.utimes(owner, elevenMinutesAgo(), elevenMinutesAgo());
+      const heartbeat = async (): Promise<void> => {
+        const now = new Date();
+        await fs.utimes(owner, now, now);
+      };
+      await expect(lockWithClock(heartbeat).run(target, async () => 'ran', { maxWaitMs: 500 }))
+        .rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/) });
+      expect(await fs.readdir(lock)).toHaveLength(1);
+    });
+
+    it('is never taken over from this process', async () => {
+      const owner = join(lock, holder());
+      await fs.mkdir(owner, { recursive: true });
+      await fs.utimes(owner, elevenMinutesAgo(), elevenMinutesAgo());
+      await expect(lockWithClock().run(target, async () => 'ran', { maxWaitMs: 500 }))
+        .rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/) });
+    });
   });
 
-  it('keeps waiting for a lock taken recently by a running holder', async () => {
-    await fs.mkdir(join(lock, holder()), { recursive: true });
+  it('keeps waiting for a lock updated recently by a running holder', async () => {
+    await fs.mkdir(join(lock, `${process.ppid}-${randomUUID()}`), { recursive: true });
     await expect(new FileLock(fs).run(target, async () => 'ran', { maxWaitMs: 200 }))
       .rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/) });
   });

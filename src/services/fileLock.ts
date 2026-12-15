@@ -19,12 +19,20 @@ const RETRYABLE_WINDOWS_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
 const LOCK_RETRY_DELAY_MS = 50;
 /** The default wait for another holder: about 3 seconds, enough for a cache write. */
 const LOCK_MAX_RETRIES = 60;
+/** How often a holder updates the time of its owner directory, to show that it still holds the lock. */
+const HEARTBEAT_MS = 30_000;
 /**
- * A lock taken longer ago than this is abandoned even if a process with its holder's PID is running (the PID was
- * reused after the holder ended without releasing it). No holder keeps a lock this long: a Claude usage run keeps it
- * about a minute at most, a cache write a few milliseconds.
+ * A lock whose owner directory was not updated for this long may have been left by a holder that ended without
+ * releasing it, while another process got its PID. No holder keeps a lock this long anyway: a Claude usage run keeps
+ * it about a minute at most, a cache write a few milliseconds.
  */
 const STALE_LOCK_MS = 10 * 60 * 1000;
+/**
+ * How long such a lock must stay unchanged, measured by the monotonic clock of this process, before it is taken over.
+ * After the machine sleeps, every lock looks old until its holder wakes up and updates it: this leaves the holder the
+ * time to do so.
+ */
+const STALE_CONFIRM_MS = 3 * 60 * 1000;
 
 export type LockWaitOptions = {
   /** How long to wait for another holder before failing with its error (EEXIST or ENOTEMPTY). */
@@ -44,15 +52,21 @@ export class LockWaitCancelledError extends Error {}
 /**
  * Owner directories of locks that this process finished with but could not remove (for example, a permission error).
  * They are removed before the next lock is taken. A lock of this process that is still in use is not in this set, so
- * it is never removed by mistake even though its PID is alive.
+ * it is never removed by mistake: neither its PID nor its age makes it abandoned.
  */
 const unreleasedOwners = new Set<string>();
 
-function lockOwnerExited(owner: string): boolean {
+/** The PID in the name of an owner directory (`<pid>-<uuid>`), or null. */
+function ownerPid(owner: string): number | null {
   const match = /^(\d+)-[\da-f-]{36}$/.exec(owner);
-  if (match === null) return false;
+  if (match === null) return null;
   const pid = Number(match[1]);
-  if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff || pid === process.pid) return false;
+  return Number.isSafeInteger(pid) && pid > 0 && pid <= 0x7fffffff ? pid : null;
+}
+
+function lockOwnerExited(owner: string): boolean {
+  const pid = ownerPid(owner);
+  if (pid === null || pid === process.pid) return false;
   try {
     process.kill(pid, 0);
     return false;
@@ -62,10 +76,15 @@ function lockOwnerExited(owner: string): boolean {
 }
 
 export class FileLock {
+  /** Locks that look stale: the time of their owner directory and when this process first saw it (monotonic). */
+  private readonly suspects = new Map<string, { mtimeMs: number; sinceMs: number }>();
+
   constructor(
     private readonly fs: LockFs,
     private readonly platform: NodeJS.Platform = process.platform,
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    /** A clock that does not jump with the system time (performance.now()). */
+    private readonly monotonicNow: () => number = () => performance.now(),
   ) {}
 
   async run<T>(target: string, operation: () => Promise<T>, options: LockWaitOptions = {}): Promise<T> {
@@ -77,6 +96,7 @@ export class FileLock {
     const candidate = `${lock}-${id}`;
     const owner = `${process.pid}-${id}`;
     let ownedDirectory = candidate;
+    let heartbeat: NodeJS.Timeout | undefined;
     try {
       // Publish a nonempty directory atomically. Renaming cannot replace another writer's nonempty lock.
       await this.fs.mkdir(path.join(candidate, owner), { recursive: true, mode: 0o700 });
@@ -86,9 +106,6 @@ export class FileLock {
         try {
           await this.fs.rename(candidate, lock);
           ownedDirectory = lock;
-          // The owner directory was made before the wait: its time tells others when the lock was taken.
-          const now = new Date();
-          await this.fs.utimes(path.join(lock, owner), now, now).catch(() => undefined);
           break;
         } catch (error) {
           const code = errorCode(error);
@@ -106,8 +123,18 @@ export class FileLock {
           await this.sleep(LOCK_RETRY_DELAY_MS);
         }
       }
+      // The owner directory was made before the wait. Its time tells the others that the lock is held: it is updated
+      // now and while the operation runs. A failure is left to show later as a stale lock.
+      const touch = (): Promise<void> => {
+        const now = new Date();
+        return this.fs.utimes(path.join(lock, owner), now, now).catch(() => undefined);
+      };
+      await touch();
+      heartbeat = setInterval(() => void touch(), HEARTBEAT_MS);
+      heartbeat.unref?.();
       return await operation();
     } finally {
+      clearInterval(heartbeat);
       await this.releaseLock(ownedDirectory, owner, ownedDirectory === lock);
     }
   }
@@ -140,7 +167,7 @@ export class FileLock {
     if (owners.length === 1) {
       const ownerDirectory = path.join(lock, owners[0]);
       const abandoned =
-        unreleasedOwners.has(ownerDirectory) || lockOwnerExited(owners[0]) || (await this.isStale(ownerDirectory));
+        unreleasedOwners.has(ownerDirectory) || lockOwnerExited(owners[0]) || (await this.isStale(ownerDirectory, owners[0]));
       if (!abandoned) return owners[0];
       await this.removeEmptyDirectory(ownerDirectory);
       unreleasedOwners.delete(ownerDirectory);
@@ -152,14 +179,31 @@ export class FileLock {
     return null;
   }
 
-  /** Whether the owner directory was taken more than STALE_LOCK_MS ago. One that is gone was just released. */
-  private async isStale(ownerDirectory: string): Promise<boolean> {
+  /**
+   * Whether a lock of another process was not updated for STALE_LOCK_MS, and has stayed so for STALE_CONFIRM_MS since
+   * this process first saw it. An owner directory that is gone was just released; one that cannot be read otherwise
+   * (on Windows, while it is being removed) is waited for.
+   */
+  private async isStale(ownerDirectory: string, owner: string): Promise<boolean> {
+    if (ownerPid(owner) === process.pid) return false;
+    let mtimeMs: number;
     try {
-      return Date.now() - (await this.fs.stat(ownerDirectory)).mtimeMs > STALE_LOCK_MS;
+      mtimeMs = (await this.fs.stat(ownerDirectory)).mtimeMs;
     } catch (error) {
-      if (errorCode(error) === 'ENOENT') return true;
-      throw error;
+      return errorCode(error) === 'ENOENT';
     }
+    if (Date.now() - mtimeMs <= STALE_LOCK_MS) {
+      this.suspects.delete(ownerDirectory);
+      return false;
+    }
+    const suspect = this.suspects.get(ownerDirectory);
+    if (suspect === undefined || suspect.mtimeMs !== mtimeMs) {
+      this.suspects.set(ownerDirectory, { mtimeMs, sinceMs: this.monotonicNow() });
+      return false;
+    }
+    if (this.monotonicNow() - suspect.sinceMs < STALE_CONFIRM_MS) return false;
+    this.suspects.delete(ownerDirectory);
+    return true;
   }
 
   private async removeEmptyDirectory(directory: string): Promise<void> {
