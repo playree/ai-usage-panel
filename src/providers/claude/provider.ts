@@ -1,8 +1,19 @@
 import { spawn as nodeSpawn, type ChildProcessByStdio, type SpawnOptions } from 'node:child_process';
 import type { Readable } from 'node:stream';
-import type { ProviderIssue, ProviderState, UsageSnapshot } from '../../model';
-import { errorCode } from '../../services/fileLock';
+import { errorCode } from '../../errors';
+import type { ProviderIssue, ProviderState } from '../../model';
 import type { RefreshOutcome, RefreshTrigger } from '../../services/scheduler';
+import {
+  cliStartFailure,
+  executableProblem,
+  executableSource,
+  isRunning,
+  NOT_RUNNABLE_CODES,
+  ProviderBase,
+  type FoundExecutable,
+  type Logger,
+  type UsageCacheLike,
+} from '../common';
 import { executablePathForLog, type ExecutableResult } from '../executable';
 import { prepareWorkDirectory, type WorkDirectory } from '../workDirectory';
 import { RunGuardBusyError, type ClaudeRunGuard } from './runGuard';
@@ -30,16 +41,6 @@ import {
  *
  * The output holds the session ID, the working directory and paths: it is never saved or logged, only summarized.
  */
-
-export type Logger = {
-  info(message: string): void;
-  warn(message: string): void;
-};
-
-export type UsageCacheLike = {
-  read(provider: 'claude'): Promise<UsageSnapshot | null>;
-  write(snapshot: UsageSnapshot): Promise<unknown>;
-};
 
 export type ClaudeChild = ChildProcessByStdio<null, Readable, Readable>;
 export type SpawnClaude = (command: string, args: string[], options: SpawnOptions) => ClaudeChild;
@@ -83,8 +84,6 @@ const DEFAULT_KILL_TIMEOUT_MS = 3_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024;
 /** Time for the work under the lock besides the CLI processes (finding the CLI, the directory and the marker). */
 const LOCK_WAIT_MARGIN_MS = 10_000;
-/** Spawn errors that mean the file cannot be run as the Claude Code CLI. */
-const NOT_RUNNABLE_CODES = new Set(['ENOENT', 'EACCES', 'ENOTDIR', 'EPERM', 'ENOEXEC']);
 const VERIFIED_VERSION = MIN_CLAUDE_VERSION.join('.');
 
 type RunResult = {
@@ -121,31 +120,19 @@ class SetupError extends Error {
   }
 }
 
-type FoundExecutable = Extract<ExecutableResult, { kind: 'found' }>;
-
 function spawnCode(error: unknown): string {
-  const code = errorCode(error);
-  return typeof code === 'string' ? code : 'unknown';
+  return errorCode(error) ?? 'unknown';
 }
 
-function isRunning(child: ClaudeChild): boolean {
-  return child.pid !== undefined && child.exitCode === null && child.signalCode === null;
-}
-
-export class ClaudeProvider {
-  private state: ProviderState = { status: 'unknown', snapshot: null, lastAttemptAtMs: null };
-  private readonly listeners = new Set<(state: ProviderState) => void>();
+export class ClaudeProvider extends ProviderBase {
   private readonly running = new Set<RunningProcess>();
   private inFlight: Promise<ProviderState | null> | null = null;
-  /** Warnings about the setup, logged once until a read succeeds or the provider restarts. */
-  private readonly loggedWarnings = new Set<string>();
   /** The CLI version and path logged last, so that they are logged again only when they change. */
   private loggedCli = '';
   /** Increased by restart(), so that a refresh that started before it does not report its result. */
   private generation = 0;
   /** Increased when the provider is turned off, so that the current refresh cannot start another process. */
   private launchGeneration = 0;
-  private disposed = false;
   private readonly spawn: SpawnClaude;
   private readonly now: () => number;
   private readonly usageTimeoutMs: number;
@@ -156,6 +143,7 @@ export class ClaudeProvider {
   private readonly lockWaitMs: number;
 
   constructor(private readonly options: ClaudeProviderOptions) {
+    super('claude', options);
     this.spawn = options.spawn ?? (nodeSpawn as SpawnClaude);
     this.now = options.now ?? Date.now;
     this.usageTimeoutMs = options.usageTimeoutMs ?? DEFAULT_USAGE_TIMEOUT_MS;
@@ -166,29 +154,13 @@ export class ClaudeProvider {
     this.lockWaitMs = options.lockWaitMs ?? this.versionTimeoutMs + this.usageTimeoutMs + 4 * this.killTimeoutMs + LOCK_WAIT_MARGIN_MS;
   }
 
-  get currentState(): ProviderState {
-    return this.state;
-  }
-
-  onDidChangeState(listener: (state: ProviderState) => void): { dispose(): void } {
-    this.listeners.add(listener);
-    return { dispose: () => this.listeners.delete(listener) };
-  }
-
-  /** Shows the saved snapshot (as cached) until the first refresh ends. */
-  async loadCached(): Promise<void> {
-    const snapshot = await this.options.cache.read('claude');
-    if (this.disposed || this.state.status !== 'unknown' || this.state.snapshot !== null) return;
-    if (snapshot !== null) this.setState({ status: 'cached', snapshot, lastAttemptAtMs: null });
-  }
-
   /**
    * Reads the limits now. Never throws.
    *
    * @param onReading Called when the read goes on past the check of a stopped automatic refresh (it then runs the CLI).
    */
   async refresh(trigger: RefreshTrigger = 'manual', onReading?: () => void): Promise<ProviderState> {
-    return (await this.attempt(trigger, onReading)) ?? this.state;
+    return (await this.attempt(trigger, onReading)) ?? this.currentState;
   }
 
   /**
@@ -221,8 +193,7 @@ export class ClaudeProvider {
 
   /** Stops a running read and drops the listeners. Resolves when the processes have exited (or were killed). */
   async dispose(): Promise<void> {
-    this.disposed = true;
-    this.listeners.clear();
+    this.markDisposed();
     await this.stopProcesses('all');
     await this.inFlight;
   }
@@ -244,13 +215,13 @@ export class ClaudeProvider {
     const overtaken = (): boolean => generation !== this.generation || this.disposed;
     const cannotLaunch = (): boolean => overtaken() || launchGeneration !== this.launchGeneration;
     const guard = this.options.runGuard;
-    let stopped = this.state.autoRefreshStopped === true;
+    let stopped = this.currentState.autoRefreshStopped === true;
     let usageStarted = false;
     const settle = (state: ProviderState): ProviderState =>
       this.setState(stopped ? { ...state, autoRefreshStopped: true } : state);
     const failed = (detail: string, issue?: ProviderIssue): ProviderState => {
       this.options.log.warn(`Claude: refresh failed: ${detail}`);
-      return settle({ status: 'error', snapshot: this.state.snapshot, lastAttemptAtMs: attemptAtMs, error: detail, issue });
+      return settle({ status: 'error', snapshot: this.currentState.snapshot, lastAttemptAtMs: attemptAtMs, error: detail, issue });
     };
     let workDirectory: WorkDirectory | undefined;
     try {
@@ -296,7 +267,7 @@ export class ClaudeProvider {
       }, { maxWaitMs: this.lockWaitMs, waitForEachHolder: true, cancelled: cannotLaunch });
       if (read === null) {
         this.warnOnce('Claude: the automatic refresh is stopped until you refresh manually');
-        return settle(this.state);
+        return settle(this.currentState);
       }
       const { usage, stream, unverified, exit, executable, directory } = read;
       this.checkSpawned(usage);
@@ -349,10 +320,11 @@ export class ClaudeProvider {
         return settle({ status: error.status, snapshot: null, lastAttemptAtMs: attemptAtMs, issue: error.issue });
       }
       if (error instanceof RefreshError) return failed(error.message, error.issue);
-      const code = errorCode(error);
-      return failed(typeof code === 'string' ? code : 'unexpected error');
+      return failed(errorCode(error) ?? 'unexpected error');
     } finally {
-      if (workDirectory !== undefined) await this.cleanupWorkDirectory(workDirectory);
+      if (workDirectory !== undefined) {
+        await this.cleanupWorkDirectory(workDirectory, 'Claude: could not remove the temporary working directory');
+      }
     }
   }
 
@@ -363,8 +335,7 @@ export class ClaudeProvider {
       ? parseClaudeVersion(version.stdout)
       : null;
     if (parsed === null) throw new RefreshError('could not read the version of the Claude Code CLI', 'claudeVersionRead');
-    const source = executable.source === 'setting' ? 'from aiUsagePanel.claude.executablePath' : 'from PATH';
-    const cli = `Claude: Claude Code CLI ${parsed.join('.')} at ${executablePathForLog(executable.path, 'claude')} (${source})`;
+    const cli = `Claude: Claude Code CLI ${parsed.join('.')} at ${executablePathForLog(executable.path, 'claude')} (${executableSource('claude', executable)})`;
     if (cli !== this.loggedCli) {
       this.loggedCli = cli;
       this.options.log.info(cli);
@@ -380,24 +351,10 @@ export class ClaudeProvider {
 
   private async findExecutable(): Promise<FoundExecutable> {
     const executable = await this.options.findExecutable();
-    if (executable.ignoredSetting) {
-      this.warnOnce('Claude: aiUsagePanel.claude.executablePath is not an absolute path and is ignored');
-    }
-    if (executable.kind === 'notFound') {
-      throw new SetupError(
-        'notConfigured',
-        executable.source === 'setting'
-          ? 'the file of aiUsagePanel.claude.executablePath cannot be run'
-          : 'the Claude Code CLI (claude) was not found on PATH',
-        executable.source === 'setting' ? 'cliSettingNotRunnable' : 'cliNotFound',
-      );
-    }
-    if (executable.kind === 'unsupportedShim') {
-      throw new SetupError(
-        'notConfigured',
-        'only a script shim of the Claude Code CLI (claude.cmd) was found, which is not supported yet; set aiUsagePanel.claude.executablePath to claude.exe',
-        'cliScriptShim',
-      );
+    this.warnIgnoredSetting(executable);
+    if (executable.kind !== 'found') {
+      const { detail, issue } = executableProblem('claude', executable);
+      throw new SetupError('notConfigured', detail, issue);
     }
     return executable;
   }
@@ -406,29 +363,9 @@ export class ClaudeProvider {
   private checkSpawned(run: RunResult): void {
     if (run.spawnErrorCode === null) return;
     if (NOT_RUNNABLE_CODES.has(run.spawnErrorCode)) {
-      throw new SetupError('notConfigured', `the Claude Code CLI could not be started (${run.spawnErrorCode})`, 'cliStart');
+      throw new SetupError('notConfigured', cliStartFailure('claude', run.spawnErrorCode), 'cliStart');
     }
     throw new RefreshError(`spawn failed (${run.spawnErrorCode})`, 'cliStart');
-  }
-
-  private setState(state: ProviderState): ProviderState {
-    this.state = state;
-    for (const listener of this.listeners) listener(state);
-    return state;
-  }
-
-  private warnOnce(message: string): void {
-    if (this.loggedWarnings.has(message)) return;
-    this.loggedWarnings.add(message);
-    this.options.log.warn(message);
-  }
-
-  private async cleanupWorkDirectory(workDirectory: WorkDirectory): Promise<void> {
-    try {
-      await workDirectory.cleanup?.();
-    } catch {
-      this.options.log.warn('Claude: could not remove the temporary working directory');
-    }
   }
 
   /**

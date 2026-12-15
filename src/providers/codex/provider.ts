@@ -1,6 +1,18 @@
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from 'node:child_process';
-import type { ProviderIssue, ProviderState, UsageSnapshot } from '../../model';
+import { errorCode } from '../../errors';
+import type { ProviderIssue, ProviderState } from '../../model';
 import type { RefreshOutcome } from '../../services/scheduler';
+import {
+  cliStartFailure,
+  executableProblem,
+  executableSource,
+  isRunning,
+  NOT_RUNNABLE_CODES,
+  ProviderBase,
+  type FoundExecutable,
+  type Logger as BaseLogger,
+  type UsageCacheLike,
+} from '../common';
 import { executablePathForLog, type ExecutableResult } from '../executable';
 import { mergeRateLimitsUpdate, parseAccount, parseCodexVersion, parseRateLimits, toSnapshot, type CodexLimits } from './parse';
 import { JsonRpcClient, RpcRequestError, type RpcNotification } from './rpc';
@@ -17,15 +29,8 @@ import { prepareWorkDirectory, type WorkDirectory } from '../workDirectory';
  * are never logged, only counted or summarized.
  */
 
-export type Logger = {
+export type Logger = BaseLogger & {
   trace(message: string): void;
-  info(message: string): void;
-  warn(message: string): void;
-};
-
-export type UsageCacheLike = {
-  read(provider: 'codex'): Promise<UsageSnapshot | null>;
-  write(snapshot: UsageSnapshot): Promise<unknown>;
 };
 
 export type SpawnAppServer = (
@@ -51,10 +56,9 @@ export type CodexProviderOptions = {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
 const DEFAULT_KILL_TIMEOUT_MS = 3_000;
+const CLEANUP_FAILURE = 'Codex: could not remove the temporary app-server working directory';
 /** The JSON-RPC error app-server returns from account/rateLimits/read when the sign-in cannot read limits. */
 const AUTHENTICATION_REQUIRED = -32600;
-/** Spawn errors that mean the file cannot be run as the Codex CLI. */
-const NOT_RUNNABLE_CODES = new Set(['ENOENT', 'EACCES', 'ENOTDIR', 'EPERM', 'ENOEXEC']);
 
 class NotConfiguredError extends Error {
   constructor(
@@ -78,59 +82,28 @@ type Session = {
   spawnErrorCode: string | null;
 };
 
-function errorCode(error: unknown): string | null {
-  return error !== null && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
-    ? error.code
-    : null;
-}
-
-function isRunning(child: ChildProcessWithoutNullStreams): boolean {
-  return child.pid !== undefined && child.exitCode === null && child.signalCode === null;
-}
-
-export class CodexProvider {
-  private state: ProviderState = { status: 'unknown', snapshot: null, lastAttemptAtMs: null };
+export class CodexProvider extends ProviderBase {
   private session: Session | null = null;
   private stopping: Promise<void> | null = null;
-  private readonly listeners = new Set<(state: ProviderState) => void>();
   private readonly stderr = { lines: 0, errors: 0, warnings: 0, tail: '' };
-  /** Warnings about the setup, logged once until a read succeeds or the provider restarts. */
-  private readonly loggedWarnings = new Set<string>();
   /** Increased by restart(), so that a refresh that started before it does not keep or report the old process. */
   private generation = 0;
-  private disposed = false;
   private readonly spawn: SpawnAppServer;
   private readonly now: () => number;
   private readonly requestTimeoutMs: number;
   private readonly killTimeoutMs: number;
 
   constructor(private readonly options: CodexProviderOptions) {
+    super('codex', options);
     this.spawn = options.spawn ?? nodeSpawn;
     this.now = options.now ?? Date.now;
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.killTimeoutMs = options.killTimeoutMs ?? DEFAULT_KILL_TIMEOUT_MS;
   }
 
-  get currentState(): ProviderState {
-    return this.state;
-  }
-
-  onDidChangeState(listener: (state: ProviderState) => void): { dispose(): void } {
-    this.listeners.add(listener);
-    return { dispose: () => this.listeners.delete(listener) };
-  }
-
-  /** Shows the saved snapshot (as cached) until the first refresh ends. */
-  async loadCached(): Promise<void> {
-    const snapshot = await this.options.cache.read('codex');
-    if (snapshot !== null && !this.disposed && this.state.status === 'unknown' && this.state.snapshot === null) {
-      this.setState({ status: 'cached', snapshot, lastAttemptAtMs: null });
-    }
-  }
-
   /** Reads the limits now. Never throws: a failure is the `error` status, which the scheduler backs off from. */
   async refresh(): Promise<ProviderState> {
-    return (await this.attempt()) ?? this.state;
+    return (await this.attempt()) ?? this.currentState;
   }
 
   /**
@@ -192,15 +165,8 @@ export class CodexProvider {
 
   /** Stops the process and drops the listeners. Resolves when the process has exited (or was killed). */
   dispose(): Promise<void> {
-    this.disposed = true;
-    this.listeners.clear();
+    this.markDisposed();
     return this.stopSession();
-  }
-
-  private setState(state: ProviderState): ProviderState {
-    this.state = state;
-    for (const listener of this.listeners) listener(state);
-    return state;
   }
 
   /**
@@ -217,7 +183,7 @@ export class CodexProvider {
     return this.setState({
       status: snapshot.windows.length === 0 ? 'unknown' : 'ok',
       snapshot,
-      lastAttemptAtMs: attemptAtMs ?? this.state.lastAttemptAtMs,
+      lastAttemptAtMs: attemptAtMs ?? this.currentState.lastAttemptAtMs,
     });
   }
 
@@ -225,12 +191,6 @@ export class CodexProvider {
     // A new sign-in is read by a new process.
     void this.stopSession();
     return this.setState({ status, snapshot: null, lastAttemptAtMs: attemptAtMs });
-  }
-
-  private warnOnce(message: string): void {
-    if (this.loggedWarnings.has(message)) return;
-    this.loggedWarnings.add(message);
-    this.options.log.warn(message);
   }
 
   private fail(error: unknown, attemptAtMs: number, generation: number): ProviderState | null {
@@ -243,7 +203,7 @@ export class CodexProvider {
       return this.setState({ status: 'notConfigured', snapshot: null, lastAttemptAtMs: attemptAtMs, issue: error.issue });
     }
     if (spawnErrorCode !== null && NOT_RUNNABLE_CODES.has(spawnErrorCode)) {
-      this.warnOnce(`Codex: the Codex CLI could not be started (${spawnErrorCode})`);
+      this.warnOnce(`Codex: ${cliStartFailure('codex', spawnErrorCode)}`);
       return this.setState({ status: 'notConfigured', snapshot: null, lastAttemptAtMs: attemptAtMs, issue: 'cliStart' });
     }
     if (
@@ -262,7 +222,7 @@ export class CodexProvider {
     this.options.log.warn(`Codex: refresh failed: ${detail}`);
     return this.setState({
       status: 'error',
-      snapshot: this.state.snapshot,
+      snapshot: this.currentState.snapshot,
       lastAttemptAtMs: attemptAtMs,
       error: detail,
       issue,
@@ -279,22 +239,10 @@ export class CodexProvider {
 
     const executable = await this.options.findExecutable();
     if (generation !== this.generation || this.disposed) throw new RestartedError();
-    if (executable.ignoredSetting) {
-      this.warnOnce('Codex: aiUsagePanel.codex.executablePath is not an absolute path and is ignored');
-    }
-    if (executable.kind === 'notFound') {
-      throw new NotConfiguredError(
-        executable.source === 'setting'
-          ? 'the file of aiUsagePanel.codex.executablePath cannot be run'
-          : 'the Codex CLI (codex) was not found on PATH',
-        executable.source === 'setting' ? 'cliSettingNotRunnable' : 'cliNotFound',
-      );
-    }
-    if (executable.kind === 'unsupportedShim') {
-      throw new NotConfiguredError(
-        'only a script shim of the Codex CLI (codex.cmd) was found, which is not supported yet; set aiUsagePanel.codex.executablePath to codex.exe',
-        'cliScriptShim',
-      );
+    this.warnIgnoredSetting(executable);
+    if (executable.kind !== 'found') {
+      const { detail, issue } = executableProblem('codex', executable);
+      throw new NotConfiguredError(detail, issue);
     }
 
     const workDirectory = await prepareWorkDirectory(this.options.globalStorage, this.options.workspaceFolders());
@@ -306,7 +254,7 @@ export class CodexProvider {
       if (generation !== this.generation || this.disposed) throw new RestartedError();
       session = this.startSession(executable, workDirectory);
     } catch (error) {
-      await this.cleanupWorkDirectory(workDirectory);
+      await this.cleanupWorkDirectory(workDirectory, CLEANUP_FAILURE);
       throw error;
     }
     this.session = session;
@@ -314,11 +262,12 @@ export class CodexProvider {
     return session;
   }
 
-  private startSession(executable: Extract<ExecutableResult, { kind: 'found' }>, workDirectory: WorkDirectory): Session {
+  private startSession(executable: FoundExecutable, workDirectory: WorkDirectory): Session {
     // Logged before the start, so that a start that fails also tells which CLI was tried. The version is logged once
     // app-server has answered initialize.
-    const source = executable.source === 'setting' ? 'from aiUsagePanel.codex.executablePath' : 'from PATH';
-    this.options.log.info(`Codex: starting app-server (${executablePathForLog(executable.path, 'codex')}, ${source})`);
+    this.options.log.info(
+      `Codex: starting app-server (${executablePathForLog(executable.path, 'codex')}, ${executableSource('codex', executable)})`,
+    );
     const child = this.spawn(executable.path, ['app-server'], {
       cwd: workDirectory.path,
       shell: false,
@@ -419,15 +368,7 @@ export class CodexProvider {
     try {
       await this.waitForExit(session);
     } finally {
-      await this.cleanupWorkDirectory(session.workDirectory);
-    }
-  }
-
-  private async cleanupWorkDirectory(workDirectory: WorkDirectory): Promise<void> {
-    try {
-      await workDirectory.cleanup?.();
-    } catch {
-      this.options.log.warn('Codex: could not remove the temporary app-server working directory');
+      await this.cleanupWorkDirectory(session.workDirectory, CLEANUP_FAILURE);
     }
   }
 

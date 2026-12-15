@@ -3,7 +3,9 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { UsageWindow } from '../src/model';
 import {
+  dateTimeFormatter,
   describeWindow,
+  fillPlaceholders,
   formatDuration,
   formatRelative,
   isStale,
@@ -182,5 +184,23 @@ describe('staleAfterMs', () => {
     [Number.NaN, 15 * MINUTE],
   ])('is %s minutes → %s ms', (value, expected) => {
     expect(staleAfterMs(value)).toBe(expected);
+  });
+});
+
+describe('fillPlaceholders', () => {
+  it('fills the placeholders in order and leaves one without an argument', () => {
+    expect(fillPlaceholders('{1} of {0}, {2}', [3, 'part'])).toBe('part of 3, {2}');
+  });
+});
+
+describe('dateTimeFormatter', () => {
+  const options: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' };
+
+  it('formats in the given language', () => {
+    expect(dateTimeFormatter('ja')(NOW)).toBe(new Intl.DateTimeFormat('ja', options).format(NOW));
+  });
+
+  it('falls back to the default language when the language is not a valid tag', () => {
+    expect(dateTimeFormatter('not a language!')(NOW)).toBe(new Intl.DateTimeFormat(undefined, options).format(NOW));
   });
 });

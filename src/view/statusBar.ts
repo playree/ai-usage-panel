@@ -1,7 +1,7 @@
-import { PROVIDERS, type Provider, type ProviderState, type UsageWindow } from '../model';
+import { PROVIDER_TITLES, PROVIDERS, type Provider, type ProviderState, type UsageWindow } from '../model';
 import type { UsageView } from '../services/usageManager';
 import { DEFAULT_STALE_AFTER_MS, describeWindow, formatDuration, formatRelative, isStale, type Translate } from '../time';
-import { displayWindows, mainWindow, PROVIDER_TITLES, providerNotices, windowLabel } from './viewModel';
+import { displayWindows, mainWindow, providerNotices, windowLabel } from './viewModel';
 
 /*
  * The text and the tooltip of the status bar item, such as "Claude: 78% / 42%  Codex: 64% / 85%" (the 5-hour and the

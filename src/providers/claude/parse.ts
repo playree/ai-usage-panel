@@ -1,4 +1,4 @@
-import type { UsageSnapshot, UsageWindow } from '../../model';
+import { FIVE_HOUR_MINUTES, WEEKLY_MINUTES, type UsageSnapshot, type UsageWindow } from '../../model';
 import { isRecord, parseJson, toBucketId, toEpochMsFromIso, toPercent } from '../../validation';
 
 /*
@@ -11,8 +11,6 @@ import { isRecord, parseJson, toBucketId, toEpochMsFromIso, toPercent } from '..
 /** The oldest Claude Code CLI whose `-p /usage` was verified to be handled locally without using the limits. */
 export const MIN_CLAUDE_VERSION: readonly [number, number, number] = [2, 1, 346];
 
-const FIVE_HOUR_MINUTES = 300;
-const WEEKLY_MINUTES = 10_080;
 /** The limits of `/usage` that are the main 5-hour and weekly windows. */
 const MAIN_KINDS: Readonly<Record<string, { kind: 'fiveHour' | 'weekly'; durationMinutes: number }>> = {
   session: { kind: 'fiveHour', durationMinutes: FIVE_HOUR_MINUTES },

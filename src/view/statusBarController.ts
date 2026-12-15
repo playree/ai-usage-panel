@@ -1,21 +1,11 @@
 import * as vscode from 'vscode';
 import { PROVIDERS } from '../model';
 import type { UsageManager } from '../services/usageManager';
+import { dateTimeFormatter } from '../time';
 import { nextTextChangeMs, statusBarText, statusBarTooltip } from './statusBar';
 
 const MINUTE_MS = 60_000;
 export const STATUS_BAR_ENABLED = 'statusBar.enabled';
-
-/** The local date and time of a reset, such as "Mon, 12/14, 15:30", in the display language of VS Code. */
-export function dateTimeFormatter(language: string): (ms: number) => string {
-  let format: Intl.DateTimeFormat;
-  try {
-    format = new Intl.DateTimeFormat(language, { weekday: 'short', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  } catch {
-    format = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  }
-  return (ms) => format.format(ms);
-}
 
 /**
  * The status bar item. It is updated when a state changes, when a window is reset or the values become stale, and at

@@ -56,7 +56,8 @@ type Pending = {
   timer: unknown;
 };
 
-function errorCode(value: unknown): number | null {
+/** The code of a JSON-RPC error object, if it is an integer. */
+function rpcErrorCode(value: unknown): number | null {
   return isRecord(value) && typeof value.code === 'number' && Number.isInteger(value.code) ? value.code : null;
 }
 
@@ -190,7 +191,7 @@ export class JsonRpcClient {
     this.pending.delete(id);
     this.clearTimer(entry.timer);
     if ('error' in message && message.error !== undefined && message.error !== null) {
-      entry.reject(new RpcRequestError('rpcError', entry.method, errorCode(message.error)));
+      entry.reject(new RpcRequestError('rpcError', entry.method, rpcErrorCode(message.error)));
     } else {
       entry.resolve(message.result);
     }

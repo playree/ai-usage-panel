@@ -1,4 +1,13 @@
-import { PROVIDERS, type Provider, type ProviderIssue, type ProviderState, type UsageWindow } from '../model';
+import {
+  FIVE_HOUR_MINUTES,
+  PROVIDER_TITLES,
+  PROVIDERS,
+  WEEKLY_MINUTES,
+  type Provider,
+  type ProviderIssue,
+  type ProviderState,
+  type UsageWindow,
+} from '../model';
 import { MIN_CLAUDE_VERSION } from '../providers/claude/parse';
 import type { UsageView } from '../services/usageManager';
 import { DEFAULT_STALE_AFTER_MS, type Translate } from '../time';
@@ -17,8 +26,6 @@ import type {
  * What the panel and the status bar show of the provider states, with the strings translated by the given function
  * (vscode.l10n.t in the extension). It does not depend on the VS Code API.
  */
-
-export const PROVIDER_TITLES: Readonly<Record<Provider, string>> = { claude: 'Claude', codex: 'Codex' };
 
 /** The label of a window, such as "5-hour limit" or "Spark · Weekly limit". */
 export function windowLabel(window: UsageWindow, t: Translate): string {
@@ -51,7 +58,7 @@ export function displayWindows(provider: Provider, state: ProviderState): UsageW
         id: `${provider}:${kind}`,
         kind,
         bucket: null,
-        durationMinutes: kind === 'fiveHour' ? 300 : 10_080,
+        durationMinutes: kind === 'fiveHour' ? FIVE_HOUR_MINUTES : WEEKLY_MINUTES,
         usedPercent: null,
         resetsAtMs: null,
       },

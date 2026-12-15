@@ -1,8 +1,8 @@
 import { constants as fsConstants } from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import * as vscode from 'vscode';
-import type { Provider, ProviderState } from './model';
-import { ClaudeProvider } from './providers/claude/provider';
+import { PROVIDER_TITLES, type Provider, type ProviderState } from './model';
+import { ClaudeProvider, type ClaudeProviderOptions } from './providers/claude/provider';
 import { ClaudeRunGuard } from './providers/claude/runGuard';
 import { CodexProvider } from './providers/codex/provider';
 import { findExecutable } from './providers/executable';
@@ -30,7 +30,8 @@ const INSTALL_GUIDES: Readonly<Record<Provider, string>> = {
   claude: 'https://code.claude.com/docs/en/setup',
   codex: 'https://learn.chatgpt.com/docs/codex/cli',
 };
-const PROVIDER_NAMES: Readonly<Record<Provider, string>> = { claude: 'Claude', codex: 'Codex' };
+/** The order in which the providers are started and the settings are applied. */
+const PROVIDER_ORDER = ['codex', 'claude'] as const satisfies readonly Provider[];
 /** Stop saved by the first implementation before unverified runs were recorded on disk. */
 const LEGACY_CLAUDE_HALT = 'claude.autoRefreshStopped';
 const REFRESHING_CONTEXT = 'aiUsagePanel.refreshing';
@@ -74,6 +75,23 @@ function workspaceFolderPaths(): string[] {
     .map(({ uri }) => uri.fsPath);
 }
 
+/**
+ * The lock and the pending marker of the Claude usage runs, which also honour the stop that the first implementation
+ * saved in the global state: it stops the automatic refresh until a verified run clears it.
+ */
+function claudeRunGuard(guard: ClaudeRunGuard, globalState: vscode.Memento): ClaudeProviderOptions['runGuard'] {
+  const legacyHalt = (): boolean => globalState.get<boolean>(LEGACY_CLAUDE_HALT) === true;
+  return {
+    withLock: (operation, options) => guard.withLock(operation, options),
+    isPending: async () => await guard.isPending() || legacyHalt(),
+    markPending: () => guard.markPending(),
+    clearPending: async () => {
+      if (legacyHalt()) await globalState.update(LEGACY_CLAUDE_HALT, undefined);
+      await guard.clearPending();
+    },
+  };
+}
+
 /** Logs a provider's state when its values change: the same values read again are not logged at every refresh. */
 function stateLogger(log: vscode.LogOutputChannel, name: string): (state: ProviderState) => void {
   let lastKey = '';
@@ -87,9 +105,9 @@ function stateLogger(log: vscode.LogOutputChannel, name: string): (state: Provid
 /** Logs the start and the end of each read, without the values (they are logged by stateLogger when they change). */
 function runLogger(log: vscode.LogOutputChannel): RunObserver {
   return {
-    started: (provider, trigger) => log.info(`${PROVIDER_NAMES[provider]}: refresh started (${trigger})`),
+    started: (provider, trigger) => log.info(`${PROVIDER_TITLES[provider]}: refresh started (${trigger})`),
     finished: (provider, trigger, outcome, durationMs) =>
-      log.info(`${PROVIDER_NAMES[provider]}: refresh finished (${trigger}, ${outcome}, ${(durationMs / 1000).toFixed(1)} s)`),
+      log.info(`${PROVIDER_TITLES[provider]}: refresh finished (${trigger}, ${outcome}, ${(durationMs / 1000).toFixed(1)} s)`),
   };
 }
 
@@ -100,7 +118,6 @@ export function activate(context: vscode.ExtensionContext): void {
   log.info(`Activated (version ${context.extension.packageJSON.version})`);
 
   const cache = new UsageCache(defaultCacheDirectory());
-  const claudeRunGuard = new ClaudeRunGuard(cache.directory);
   const globalStorage = context.globalStorageUri.fsPath;
   const codex = new CodexProvider({
     clientVersion: String(context.extension.packageJSON.version),
@@ -116,17 +133,7 @@ export function activate(context: vscode.ExtensionContext): void {
     findExecutable: () => findUserExecutable('claude', CLAUDE_EXECUTABLE_PATH),
     cache,
     log,
-    runGuard: {
-      withLock: (operation, options) => claudeRunGuard.withLock(operation, options),
-      isPending: async () => await claudeRunGuard.isPending() || context.globalState.get<boolean>(LEGACY_CLAUDE_HALT) === true,
-      markPending: () => claudeRunGuard.markPending(),
-      clearPending: async () => {
-        if (context.globalState.get<boolean>(LEGACY_CLAUDE_HALT) === true) {
-          await context.globalState.update(LEGACY_CLAUDE_HALT, undefined);
-        }
-        await claudeRunGuard.clearPending();
-      },
-    },
+    runGuard: claudeRunGuard(new ClaudeRunGuard(cache.directory), context.globalState),
   });
   context.subscriptions.push(
     codex.onDidChangeState(stateLogger(log, 'Codex')),
@@ -141,8 +148,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const configuration = (): vscode.WorkspaceConfiguration => vscode.workspace.getConfiguration(SECTION);
   const isEnabled = (provider: Provider): boolean => configuration().get<boolean>(ENABLED_SETTINGS[provider], true) !== false;
   const staleAfter = (): number => staleAfterMs(configuration().get(STALE_AFTER_MINUTES));
-  const interval = (): number =>
-    refreshIntervalMs(vscode.workspace.getConfiguration(SECTION).get(REFRESH_INTERVAL_SECONDS));
+  const interval = (): number => refreshIntervalMs(configuration().get(REFRESH_INTERVAL_SECONDS));
   const codexScheduler = new RefreshScheduler(manager.track('codex', () => codex.refreshOutcome()), interval());
   // An automatic refresh of Claude does not run while it is stopped (see ClaudeProvider): only a manual one resumes it.
   const claudeScheduler = new RefreshScheduler(
@@ -192,7 +198,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const enabled = isEnabled(name);
     if (enabled === manager.view.enabled[name]) return;
     manager.setEnabled(name, enabled);
-    log.info(`${PROVIDER_NAMES[name]}: ${enabled ? 'turned on' : 'turned off'}`);
+    log.info(`${PROVIDER_TITLES[name]}: ${enabled ? 'turned on' : 'turned off'}`);
     if (enabled) {
       void start(name);
       return;
@@ -259,18 +265,18 @@ export function activate(context: vscode.ExtensionContext): void {
         claudeScheduler.setIntervalMs(interval());
       }
       if (event.affectsConfiguration(`${SECTION}.${STALE_AFTER_MINUTES}`)) manager.redraw();
-      for (const name of ['codex', 'claude'] as const) {
+      for (const name of PROVIDER_ORDER) {
         if (event.affectsConfiguration(`${SECTION}.${ENABLED_SETTINGS[name]}`)) applyEnabled(name);
         if (event.affectsConfiguration(`${SECTION}.${EXECUTABLE_PATH_SETTINGS[name]}`)) restart(name);
       }
     }),
   );
 
-  for (const name of ['codex', 'claude'] as const) {
+  for (const name of PROVIDER_ORDER) {
     if (isEnabled(name)) {
       void start(name);
     } else {
-      log.info(`${PROVIDER_NAMES[name]}: turned off`);
+      log.info(`${PROVIDER_TITLES[name]}: turned off`);
       manager.setEnabled(name, false);
       providers[name].scheduler.pause();
     }

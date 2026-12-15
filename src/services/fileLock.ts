@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
+import { errorCode } from '../errors';
 
 export interface LockFs {
   mkdir(path: string, options: { recursive: true; mode: number }): Promise<unknown>;
@@ -31,10 +32,6 @@ export type LockWaitOptions = {
 
 /** The wait for the lock was cancelled before the lock was taken. */
 export class LockWaitCancelledError extends Error {}
-
-export function errorCode(error: unknown): unknown {
-  return error !== null && typeof error === 'object' && 'code' in error ? error.code : undefined;
-}
 
 /**
  * Owner directories of locks that this process finished with but could not remove (for example, a permission error).
@@ -164,7 +161,7 @@ export class FileLock {
     }
   }
 
-  private isRetryableWindowsError(code: unknown): boolean {
-    return this.platform === 'win32' && typeof code === 'string' && RETRYABLE_WINDOWS_CODES.has(code);
+  private isRetryableWindowsError(code: string | null): boolean {
+    return this.platform === 'win32' && code !== null && RETRYABLE_WINDOWS_CODES.has(code);
   }
 }
