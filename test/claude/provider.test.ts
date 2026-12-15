@@ -594,6 +594,24 @@ describe('ClaudeProvider', () => {
     }
   }, 15_000);
 
+  it('stops after a /usage left running by a restart times out, and does not replay the manual refresh', async () => {
+    const h = createHarness({ mode: 'ignoreSigterm', usageTimeoutMs: 300 });
+    const scheduler = new RefreshScheduler((trigger) => h.provider.refreshOutcome(trigger), 300_000);
+    try {
+      const manual = scheduler.refresh('manual');
+      await waitFor(() => h.children.length === 2);
+      await h.provider.restart();
+      await scheduler.refreshAgain();
+      await manual;
+      expect(isAlive(h.children[1].pid)).toBe(false);
+      expect(h.spawns.map(({ args }) => args)).toEqual([['--version'], [...USAGE_ARGS]]);
+      expect(await h.guard.isPending()).toBe(true);
+      expect(scheduler.isHalted).toBe(true);
+    } finally {
+      scheduler.dispose();
+    }
+  });
+
   it('stops a version check on restart', async () => {
     const h = createHarness({ mode: 'hangVersion', versionTimeoutMs: 60_000 });
     const outcome = h.provider.refreshOutcome('auto');

@@ -86,7 +86,12 @@ export const USAGE_ARGS: readonly string[] = [
 const DEFAULT_USAGE_TIMEOUT_MS = 30_000;
 const DEFAULT_VERSION_TIMEOUT_MS = 10_000;
 const DEFAULT_KILL_TIMEOUT_MS = 3_000;
-const DEFAULT_DISPOSE_GRACE_MS = 2_000;
+const DEFAULT_DISPOSE_GRACE_MS = 1_500;
+/**
+ * The wait after SIGTERM for a `/usage` stopped by dispose() after its grace: shorter than killTimeoutMs, so that it is
+ * killed no later than the other processes, while VS Code still waits for deactivate().
+ */
+const DISPOSE_KILL_TIMEOUT_MS = 1_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024;
 /** Time for the work under the lock besides the CLI processes (finding the CLI, the directory and the marker). */
 const LOCK_WAIT_MARGIN_MS = 10_000;
@@ -107,7 +112,7 @@ type RunResult = {
  * A process that is running: stop() ends it (SIGTERM, then SIGKILL), and done resolves when it has ended. restart()
  * stops only the processes with stopOnRestart: a `/usage` that has started runs to its end, so that it can be verified.
  */
-type RunningProcess = { stop: () => void; done: Promise<RunResult>; stopOnRestart: boolean };
+type RunningProcess = { stop: (killTimeoutMs?: number) => void; done: Promise<RunResult>; stopOnRestart: boolean };
 
 /** The refresh was overtaken by restart() or dispose(): its result is dropped. */
 class InterruptedError extends Error {}
@@ -406,7 +411,7 @@ export class ClaudeProvider extends ProviderBase {
     let timedOut = false;
     let overflowed = false;
     let spawnErrorCode: string | null = null;
-    let stop = (): void => undefined;
+    let stop = (_killTimeoutMs: number): void => undefined;
 
     const done = new Promise<RunResult>((resolve) => {
       let finished = false;
@@ -433,17 +438,17 @@ export class ClaudeProvider extends ProviderBase {
         });
       };
       // SIGTERM first, then SIGKILL, and stop waiting even if the pipes stay open.
-      stop = (): void => {
+      stop = (killTimeoutMs: number): void => {
         if (finished || killTimer !== undefined) return;
         child.kill('SIGTERM');
         killTimer = setTimeout(() => {
           if (isRunning(child)) child.kill('SIGKILL');
-          giveUpTimer = setTimeout(() => finish(child.exitCode, child.signalCode), this.killTimeoutMs);
-        }, this.killTimeoutMs);
+          giveUpTimer = setTimeout(() => finish(child.exitCode, child.signalCode), killTimeoutMs);
+        }, killTimeoutMs);
       };
       const timer = setTimeout(() => {
         timedOut = true;
-        stop();
+        stop(this.killTimeoutMs);
       }, timeoutMs);
 
       child.stdout.on('data', (chunk: Buffer) => {
@@ -452,7 +457,7 @@ export class ClaudeProvider extends ProviderBase {
         if (bytes > this.maxOutputBytes) {
           overflowed = true;
           chunks.length = 0;
-          stop();
+          stop(this.killTimeoutMs);
           return;
         }
         chunks.push(chunk);
@@ -472,7 +477,11 @@ export class ClaudeProvider extends ProviderBase {
       });
       child.on('close', (code, signal) => finish(code, signal));
     });
-    const running: RunningProcess = { stop: () => stop(), done, stopOnRestart };
+    const running: RunningProcess = {
+      stop: (killTimeoutMs = this.killTimeoutMs) => stop(killTimeoutMs),
+      done,
+      stopOnRestart,
+    };
     this.running.add(running);
     void done.finally(() => this.running.delete(running));
     return done;
@@ -497,7 +506,7 @@ export class ClaudeProvider extends ProviderBase {
         let timer: NodeJS.Timeout | undefined;
         await Promise.race([process.done, new Promise((resolve) => (timer = setTimeout(resolve, this.disposeGraceMs)))]);
         clearTimeout(timer);
-        process.stop();
+        process.stop(Math.min(this.killTimeoutMs, DISPOSE_KILL_TIMEOUT_MS));
         await process.done;
       }),
     ]);
