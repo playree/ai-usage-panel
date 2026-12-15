@@ -25,11 +25,13 @@ Claude Code と Codex の利用枠（5 時間枠・週間枠）の残量とリ�
 
 どちらか一方以上のサービスの CLI と、利用枠のあるプランでのログインが必要です。Claude Code は Claude のサブスクリプション（Pro・Max など）、Codex は Codex を含む ChatGPT のプランです。
 
+CLI のインストールとログインは、AI Usage Panel が動作するホストで行います。Remote SSH・WSL・Dev Containers では、リモート側に拡張がインストールされていれば、VS Code はそちらでの実行を優先します。
+
 1. [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=playree.ai-usage-panel) から **AI Usage Panel** をインストールします（VS Code の拡張機能ビューで検索してもインストールできます）。
 2. 使っているサービスの CLI をインストールし、ターミナルでログインします。
    - **Claude Code:** Claude Code CLI をインストールし（[セットアップ手順](https://code.claude.com/docs/en/setup)）、`claude` を起動して Claude のアカウントでログインします。VS Code の Claude Code 拡張だけでは取得できません（拡張は `claude` コマンドを使います）。
    - **Codex:** Codex CLI をインストールし（[手順](https://learn.chatgpt.com/docs/codex/cli)）、`codex login` を実行して ChatGPT でログインします。
-3. CLI が PATH にないときは、`aiUsagePanel.claude.executablePath` か `aiUsagePanel.codex.executablePath`（ユーザー設定）に絶対パスを設定します。
+3. 拡張が動作するホストの PATH に CLI がないときは、`aiUsagePanel.claude.executablePath` か `aiUsagePanel.codex.executablePath` に絶対パスを設定します。ローカル側で動作する場合はユーザー設定、リモート側で動作する場合はリモート設定を使います。
 4. パネルを開きます。値を取得できないときは、その理由をカードに表示します。
    - CLI が見つからない
    - ログインしていない
@@ -42,19 +44,19 @@ Claude や ChatGPT のデスクトップアプリのログインは使いませ�
 
 ## 利用枠の取得方法
 
-拡張は、各サービスの CLI を手元のマシンで子プロセスとして実行します。起動時、`aiUsagePanel.refreshIntervalSeconds` 秒ごと（既定は 5 分）、**AI Usage Panel: 利用状況を更新** の実行時に取得します。
+拡張は、各サービスの CLI を自身と同じホストで子プロセスとして実行します。起動時、`aiUsagePanel.refreshIntervalSeconds` 秒ごと（既定は 5 分）、**AI Usage Panel: 利用状況を更新** の実行時に取得します。
 
 ### Claude Code
 
 - Claude Code CLI の `/usage` の構造化された出力から、ログイン済みの認証のまま取得します。拡張がバックグラウンドで `claude -p /usage --output-format stream-json --verbose --no-session-persistence --safe-mode` を実行します。
-- `/usage` は CLI のローカルのコマンドです。プロンプトを送らず、利用枠を消費しません。
+- CLI が `/usage` をローカルコマンドとして処理する場合は、プロンプトを送らず、利用枠を消費しません。
 - `--safe-mode` により、ユーザーのフック・MCP サーバー・プラグインは動きません。
 - 拡張は shell を介さず、ワークスペースの外のフォルダーから実行し、セッションを残しません。
 - Claude Code をターミナルで使っていても、Claude Code 拡張のパネルで使っていても取得できます。どちらの場合も、`claude` コマンド（バージョン 2.1.346 以降）が PATH か `aiUsagePanel.claude.executablePath` に必要です。
 - 利用枠があるのは Claude のサブスクリプションだけです。未ログインや、API キー・クラウドプロバイダーを使っているときは、その旨を表示します。
 - 同じマシンでの読み取りは一度に 1 回です。
-- 拡張は実行のたびに、`/usage` が CLI の中で処理されたこと（ターン数とコストが 0）を確かめます。
-  - 確かめられないときは、すべてのウィンドウで Claude の自動更新を止めます。VS Code を再起動しても止めたままにします。
+- 拡張は実行後に、CLI が `/usage` をローカルコマンドとして処理し、ターン数とコストがともに 0 だったことを出力から確かめます。CLI の更新で `/usage` がプロンプトとして扱われると、確認の時点ですでに利用枠を消費している場合があります。
+  - ローカルでの処理を確認できなければ、その後の Claude の自動更新をすべてのウィンドウで止めます。VS Code を再起動しても停止は続きます。
   - いずれかのウィンドウで **AI Usage Panel: 利用状況を更新** を実行すると再検査します。確認できたら、すべてのウィンドウが次の自動更新から再開します。
 
 ### Codex
@@ -65,16 +67,17 @@ Claude や ChatGPT のデスクトップアプリのログインは使いませ�
 
 ## 制約
 
-- `/usage` の構造化された出力と `codex app-server`（Codex では experimental）は、公開された仕様ではありません。CLI の更新で取得できなくなることがあります。そのときは値を推測せず、不明と表示します。
+- Claude の `/usage` の構造化出力には公開仕様がありません。Codex は `app-server` コマンドを experimental と表示しており、[`account/rateLimits/read` メソッドとその応答形式](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt)は公式ドキュメントに掲載されています。
+- CLI の更新で利用枠を取得できなくなることがあります。分からない値は推測せず、不明と表示します。
 - CLI が必要です。Claude や ChatGPT をデスクトップアプリだけで使う場合と、API キーでの利用（この利用枠がありません）には対応していません。
 - Claude Code CLI はバージョン 2.1.346 以降が必要です。
 - Windows では、今のところ `claude.exe` と `codex.exe` だけに対応しています（`claude.cmd` などのスクリプトの shim や、npm の shim の `codex.cmd` には対応していません）。
 
 ## プライバシー
 
-- 外部サーバーとの通信やテレメトリーはありません。拡張がやり取りするのは手元の CLI だけです。
+- 拡張自体は外部サーバーに接続せず、テレメトリーも送信しません。やり取りするのは、拡張と同じホストで動作する CLI だけです。
 - 認証トークンを読みません。CLI が自身のログインを使います。
-- プロンプトを送らないので、推論のリクエストは発生しません。
+- Codex の取得ではアカウントと利用枠の情報を読み取り、推論は要求しません。Claude の取得では `/usage` を実行し、CLI がローカルで処理したことを実行後に確認します（上記参照）。
 - 非公開 API やブラウザーの Cookie を使いません。
 - CLI の出力のうち、利用枠の値（各枠の使用率・リセット時刻・取得した時刻）だけを保存します。保存先はキャッシュフォルダーです（[アンインストール](#アンインストール)を参照）。
 - プロンプト・会話・作業ディレクトリ・アカウント識別子・トークンは、保存もログ出力もしません。
@@ -109,7 +112,7 @@ Claude や ChatGPT のデスクトップアプリのログインは使いませ�
 
 拡張機能ビューからアンインストールします。拡張は Claude Code や Codex の設定（`~/.claude/settings.json` など）を変更しないので、元に戻す作業はありません。
 
-保存したデータを消すには、キャッシュフォルダーを削除します。
+保存したデータを消すには、拡張が動作していたホストのキャッシュフォルダーを削除します。そのホストの OS に対応するパスを使います。
 
 - Windows: `%LOCALAPPDATA%\AIUsagePanel`
 - macOS: `~/Library/Caches/AIUsagePanel`

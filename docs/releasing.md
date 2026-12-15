@@ -18,10 +18,10 @@
 4. 公開の前に、作った .vsix をローカルにインストールして動作を確かめる（`code --install-extension ai-usage-panel-X.Y.Z.vsix` の後にウィンドウを再読み込み）。Claude Code をパネルで使っている状態でも、Claude と Codex の値がパネルとステータスバーに表示されることを見る。
 5. Marketplace の管理画面（https://marketplace.visualstudio.com/manage/publishers/playree ）から .vsix をアップロードして公開する。`vsce publish` と PAT は使わない。
    - 公開後、Marketplace からインストールできることを確かめる。
-   - Marketplace が Trusted Publishing（`vsce publish --oidc`）に対応したら、Release を契機に CI から公開するように切り替える。
 6. 元のリポジトリに戻って作業ツリーを片付ける（`git worktree remove ../ai-usage-panel-release`）。
 
 ## 補足
 
+- Marketplace は GitHub Actions からの [Trusted Publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing) に対応している。自動公開へ切り替えるときは、publisher `playree` にこのリポジトリ用のポリシーを設定し、Release を契機に `vsce publish --oidc` を実行するワークフローを整備する。
 - 実行時の依存はなく（`src` は Node.js の組み込みモジュールと `vscode` だけを使う）、npm の依存はすべて `devDependencies` にある。npm のパッケージをバンドルするようになったら、そのライセンスを ThirdPartyNotices.txt にまとめ、`.vscodeignore` に追加して .vsix に含める。
 - .vsix に入るファイルは `.vscodeignore`（ホワイトリスト）で決まる。`npx @vscode/vsce ls --no-dependencies` で一覧を確かめられる。

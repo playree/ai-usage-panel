@@ -25,11 +25,13 @@ A VS Code extension that shows the remaining usage limits of Claude Code and Cod
 
 You need the CLI of at least one of the services, signed in with a plan that has these limits: a Claude subscription (such as Pro or Max) for Claude Code, or a ChatGPT plan that includes Codex.
 
+Install the CLI and sign in on the host where AI Usage Panel runs. In Remote SSH, WSL and Dev Containers, VS Code prefers to run the extension on the remote host when it is installed there.
+
 1. Install **AI Usage Panel** from the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=playree.ai-usage-panel), or search for it in the Extensions view of VS Code.
 2. Install the CLI of the service you use, and sign in with it in a terminal:
    - **Claude Code:** install the Claude Code CLI ([setup guide](https://code.claude.com/docs/en/setup)), run `claude` and sign in with your Claude account. The Claude Code extension for VS Code alone is not enough: the extension needs the `claude` command.
    - **Codex:** install the Codex CLI ([guide](https://learn.chatgpt.com/docs/codex/cli)) and run `codex login` to sign in with ChatGPT.
-3. If the CLI is not on PATH, set its absolute path in `aiUsagePanel.claude.executablePath` or `aiUsagePanel.codex.executablePath` (user settings).
+3. If the CLI is not on the extension host's PATH, set its absolute path in `aiUsagePanel.claude.executablePath` or `aiUsagePanel.codex.executablePath`. Use User settings for a local host and Remote settings for a remote host.
 4. Open the panel. If a value cannot be read, its card says why:
    - the CLI was not found,
    - it is not signed in,
@@ -42,19 +44,19 @@ The extension does not rely on the sign-in of the Claude or ChatGPT desktop apps
 
 ## How it gets the usage
 
-The extension runs the CLI of each service on your machine as a child process. It reads the usage at startup, every `aiUsagePanel.refreshIntervalSeconds` seconds (5 minutes by default) and when you run **AI Usage Panel: Refresh Usage**.
+The extension runs each CLI as a child process on the same host as the extension. It reads the usage at startup, every `aiUsagePanel.refreshIntervalSeconds` seconds (5 minutes by default) and when you run **AI Usage Panel: Refresh Usage**.
 
 ### Claude Code
 
 - The extension reads the structured output of `/usage` of the Claude Code CLI, with the sign-in you already have. It runs it in the background as `claude -p /usage --output-format stream-json --verbose --no-session-persistence --safe-mode`.
-- `/usage` is a local command of the CLI. It sends no prompt and does not use your usage limits.
+- When the CLI handles `/usage` as a local command, it sends no prompt and does not use your usage limits.
 - `--safe-mode` keeps your hooks, MCP servers and plugins from running.
 - The extension runs it without a shell, from a folder outside your workspace, and leaves no session behind.
 - It works whether you use Claude Code in a terminal or in the panel of the Claude Code extension. Either way, it needs the `claude` command (version 2.1.346 or later) on PATH or in `aiUsagePanel.claude.executablePath`.
 - Only a Claude subscription has these limits. Signed out, or with an API key or a cloud provider, the extension shows that instead.
 - The extension runs one usage check at a time on the same machine.
-- After each run, it checks that `/usage` was handled locally (no turn and no cost).
-  - If it cannot confirm this, it pauses automatic Claude refreshes across windows and after VS Code restarts.
+- After each run, the extension checks that the CLI reported a local `/usage` command with zero turns and zero cost. If a CLI update causes `/usage` to be treated as a prompt, that run may already have used some of your limits by the time the check runs.
+  - If the check cannot confirm local handling, it pauses further automatic Claude refreshes across windows and after VS Code restarts.
   - Run **AI Usage Panel: Refresh Usage** in any window to verify it again. Once verified, every window resumes at its next automatic refresh.
 
 ### Codex
@@ -65,16 +67,17 @@ The extension runs the CLI of each service on your machine as a child process. I
 
 ## Limitations
 
-- The structured output of `/usage` and `codex app-server` (experimental in Codex) are not published specifications. An update of a CLI can stop the extension from reading the usage. It then shows the values as unknown and does not guess them.
+- The structured output of Claude's `/usage` has no published specification. Codex labels the `app-server` command experimental and documents the [`account/rateLimits/read` method and its response](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt).
+- A CLI update can stop the extension from reading usage. It shows unavailable values as unknown and never guesses them.
 - The extension needs the CLIs. Using Claude or ChatGPT only in the desktop apps is not supported, and neither are API keys (they have no such limits).
 - The Claude Code CLI must be version 2.1.346 or later.
 - On Windows, only `claude.exe` and `codex.exe` are supported for now (not script shims such as `claude.cmd` or the npm shim `codex.cmd`).
 
 ## Privacy
 
-- No external servers and no telemetry. The extension talks only to the CLIs on your machine.
+- The extension itself contacts no external servers and sends no telemetry. It talks only to the CLIs on the extension host.
 - It does not read your tokens. The CLIs use their own sign-in.
-- It sends no prompts, so it makes no inference requests.
+- The Codex lookup reads the account and usage limits without requesting inference. The Claude lookup runs `/usage` and checks after each run that the CLI handled it locally, as described above.
 - It uses no unofficial APIs or browser cookies.
 - Of the output of the CLIs, it stores only the usage values: how much of each limit is used, when it resets and when it was read. They are saved in the cache folder (see [Uninstalling](#uninstalling)).
 - It stores and logs no prompts, conversations, working directories, account identifiers or tokens.
@@ -109,7 +112,7 @@ Changes take effect without restarting VS Code.
 
 Uninstall the extension from the Extensions view. The extension never changes the settings of Claude Code or Codex (such as `~/.claude/settings.json`), so there is nothing to restore.
 
-To remove what it saved, delete its cache folder:
+To remove what it saved, delete its cache folder on the host where the extension ran. Use that host's operating system when choosing the path below.
 
 - Windows: `%LOCALAPPDATA%\AIUsagePanel`
 - macOS: `~/Library/Caches/AIUsagePanel`
