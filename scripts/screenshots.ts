@@ -1,4 +1,3 @@
-/// <reference lib="dom" />
 /**
  * Regenerates the images of the README and the Marketplace in images/:
  *
@@ -13,8 +12,9 @@
  * theme and a stub of acquireVsCodeApi). The clock of the page is fixed, so the images do not depend on when they are
  * made. Nothing is read from the CLIs.
  *
- * Chrome is looked up in $CHROME_PATH, then in the Playwright browser cache (`pnpm exec playwright-core install chromium`),
- * then among the browsers installed on the system. The Japanese screenshot needs a Japanese font (Noto Sans CJK JP,
+ * Chrome is looked up in $CHROME_PATH, then in the Playwright browser cache (`pnpm exec playwright-core install chromium`;
+ * another revision than the one playwright-core expects is found on Linux only), then among the browsers installed on the
+ * system. The Japanese screenshot needs a Japanese font (Noto Sans CJK JP,
  * `fonts-noto-cjk` on Debian / Ubuntu); without one, its text is drawn as boxes.
  */
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -254,17 +254,16 @@ async function renderScreenshot(browser: Browser, language: Language, work: stri
     await page.goto(pathToFileURL(framePath).href);
     const frame = page.frames().find((candidate) => candidate.url().startsWith(pathToFileURL(panelPath).href));
     if (frame === undefined) throw new Error('The panel was not loaded.');
-    await frame.waitForFunction(() => (window as unknown as { panelMessages: unknown[] }).panelMessages.length > 0);
+    // The page functions are given as strings: the DOM types are not in the program of the extension host.
+    await frame.waitForFunction('window.panelMessages.length > 0');
 
     const message: HostMessage = { type: 'update', model: buildPanelModel(VIEW, language.t, language.locale) };
-    await frame.evaluate((data) => window.postMessage(data, '*'), message);
+    await frame.evaluate(`window.postMessage(${JSON.stringify(message)}, '*')`);
     await frame.waitForSelector('.card');
-    const height = await frame.evaluate(() => document.documentElement.scrollHeight);
-    await page.evaluate((value) => {
-      const iframe = document.querySelector('iframe');
-      if (iframe) iframe.style.height = `${value}px`;
-    }, height);
-    await page.evaluate(() => document.fonts.ready);
+    await frame.evaluate('document.fonts.ready');
+    await page.evaluate('document.fonts.ready');
+    const height = Number(await frame.evaluate('document.documentElement.scrollHeight'));
+    await page.addStyleTag({ content: `iframe { height: ${height}px; }` });
     if (errors.length > 0) throw new Error(`The panel failed: ${errors.join('; ')}`);
     await page.locator('.window').screenshot({ path: join(IMAGES, language.file) });
   } finally {
@@ -273,8 +272,8 @@ async function renderScreenshot(browser: Browser, language: Language, work: stri
 }
 
 async function main(): Promise<void> {
-  const work = mkdtempSync(join(tmpdir(), 'ai-usage-panel-screenshots-'));
   const browser = await launchChrome();
+  const work = mkdtempSync(join(tmpdir(), 'ai-usage-panel-screenshots-'));
   try {
     await renderIcon(browser);
     console.log('images/icon.png');

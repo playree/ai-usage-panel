@@ -89,7 +89,7 @@ Changes take effect without restarting VS Code.
 | `aiUsagePanel.claude.executablePath` | (empty) | The absolute path of the Claude Code CLI. Leave empty to find `claude` on PATH (the copy inside the Claude Code extension is not used). Only the user settings are read. A value in workspace settings is ignored. |
 | `aiUsagePanel.codex.enabled` | `true` | Read and show the usage limits of Codex. When off, `codex` is not started. Codex is also left out of the panel and the status bar. |
 | `aiUsagePanel.codex.executablePath` | (empty) | The absolute path of the Codex CLI. Leave empty to find `codex` on PATH. Only the user settings are read. A value in workspace settings is ignored. |
-| `aiUsagePanel.refreshIntervalSeconds` | `300` | How often to read the usage limits of Claude and Codex, in seconds. The minimum is 60. A smaller value is read as 60. After a failure, the next read waits longer each time, up to 30 minutes. |
+| `aiUsagePanel.refreshIntervalSeconds` | `300` | How often to read the usage limits of Claude and Codex, in seconds. The minimum is 60. A smaller value is read as 60. After failures in a row, it tries again after 1 minute, then 2, 4… up to 30 minutes, instead of the interval. |
 | `aiUsagePanel.staleAfterMinutes` | `15` | After how many minutes the values read last are shown as stale. |
 | `aiUsagePanel.statusBar.enabled` | `true` | Show the limits left in the status bar. |
 
@@ -115,7 +115,7 @@ To remove what it saved, delete its cache folder:
 - macOS: `~/Library/Caches/AIUsagePanel`
 - Linux: `~/.local/state/ai-usage-panel` (`$XDG_STATE_HOME/ai-usage-panel` when `XDG_STATE_HOME` is set)
 
-The folder holds the last usage values of each service, the locks that let one window read at a time, and the mark of a paused Claude refresh. The extension also runs `claude` in its folder of the VS Code storage (`globalStorage/playree.ai-usage-panel`), where it saves nothing.
+The folder holds the last usage values of each service, the locks that let one window read at a time, and the mark of a paused Claude refresh. The extension also runs `claude` and `codex` in its folder of the VS Code storage (`globalStorage/playree.ai-usage-panel`), where it saves nothing. When that folder is inside an open workspace folder, it uses a new `ai-usage-panel-*` folder in the temporary folder of the OS instead, and deletes it when the CLI ends.
 
 ## License
 

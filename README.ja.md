@@ -89,7 +89,7 @@ Claude や ChatGPT のデスクトップアプリのログインは使いませ�
 | `aiUsagePanel.claude.executablePath` | （空） | Claude Code CLI の絶対パス。空のときは PATH から `claude` を探します（Claude Code 拡張に同梱の `claude` は使いません）。ユーザー設定の値だけを使います。ワークスペースの設定の値は無視します。 |
 | `aiUsagePanel.codex.enabled` | `true` | Codex の利用枠を読み取って表示します。オフのときは `codex` を起動しません。パネルとステータスバーにも Codex を表示しません。 |
 | `aiUsagePanel.codex.executablePath` | （空） | Codex CLI の絶対パス。空のときは PATH から `codex` を探します。ユーザー設定の値だけを使います。ワークスペースの設定の値は無視します。 |
-| `aiUsagePanel.refreshIntervalSeconds` | `300` | Claude と Codex の利用枠を読み取る間隔（秒）。最小は 60 で、小さい値は 60 として扱います。失敗したときは、次の読み取りまでの間隔を最大 30 分まで延ばします。 |
+| `aiUsagePanel.refreshIntervalSeconds` | `300` | Claude と Codex の利用枠を読み取る間隔（秒）。最小は 60 で、小さい値は 60 として扱います。失敗が続いたときは、間隔の代わりに 1 分・2 分・4 分…と最大 30 分まで延ばしながら再試行します。 |
 | `aiUsagePanel.staleAfterMinutes` | `15` | 最後に読み取った値を古い値として表示するまでの時間（分）。 |
 | `aiUsagePanel.statusBar.enabled` | `true` | ステータスバーに残量を表示します。 |
 
@@ -115,7 +115,7 @@ Claude や ChatGPT のデスクトップアプリのログインは使いませ�
 - macOS: `~/Library/Caches/AIUsagePanel`
 - Linux: `~/.local/state/ai-usage-panel`（`XDG_STATE_HOME` を設定しているときは `$XDG_STATE_HOME/ai-usage-panel`）
 
-このフォルダーには、各サービスの最後の利用枠の値、一度に 1 つのウィンドウだけが読み取るためのロック、Claude の自動更新を止めたことの印が入ります。拡張は VS Code のストレージにある自身のフォルダー（`globalStorage/playree.ai-usage-panel`）で `claude` を実行しますが、そこには何も保存しません。
+このフォルダーには、各サービスの最後の利用枠の値、一度に 1 つのウィンドウだけが読み取るためのロック、Claude の自動更新を止めたことの印が入ります。拡張は VS Code のストレージにある自身のフォルダー（`globalStorage/playree.ai-usage-panel`）で `claude` と `codex` を実行しますが、そこには何も保存しません。このフォルダーが開いているワークスペースのフォルダーの中にあるときは、代わりに OS の一時フォルダーに `ai-usage-panel-*` フォルダーを新しく作って使い、CLI の終了時に削除します。
 
 ## ライセンス
 
