@@ -10,7 +10,7 @@
   "command.refreshing.title": "利用状況を更新中…",
   "command.openPanel.title": "パネルを開く",
   "command.openSettings.title": "設定を開く",
-  "config.statusBar.enabled.description": "Claude と Codex の 5 時間枠・週間枠の残量を `Claude: 78% / 42%  Codex: 64% / 85%` のようにステータスバーに表示します。クリックするとパネルを開きます。",
+  "config.statusBar.enabled.description": "Claude と Codex の 5 時間枠・週間枠の残量を `Claude:[78%/42%] Codex:[64%/85%]` のようにステータスバーに表示します。クリックするとパネルを開きます。",
   "command.openDiagnostics.title": "診断ログを開く",
   "config.claude.enabled.description": "Claude Code の利用枠を読み取って表示します。オフにすると `claude` の新規起動を止め、パネルとステータスバーから Claude を隠します。実行中の利用枠の確認は完了まで続けます。",
   "config.codex.enabled.description": "Codex の利用枠を読み取って表示します。オフのときは `codex` を起動せず、パネルとステータスバーに Codex を表示しません。",

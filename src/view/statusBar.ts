@@ -4,7 +4,7 @@ import { DEFAULT_STALE_AFTER_MS, describeWindow, formatDuration, formatRelative,
 import { displayWindows, mainWindow, providerNotices, windowLabel } from './viewModel';
 
 /*
- * The text and the tooltip of the status bar item, such as "Claude: 78% / 42%  Codex: 64% / 85%" (the 5-hour and the
+ * The text and the tooltip of the status bar item, such as "Claude:[78%/42%] Codex:[64%/85%]" (the 5-hour and the
  * weekly limit left). It does not depend on the VS Code API.
  */
 
@@ -29,7 +29,7 @@ export function providerStatusText(provider: Provider, state: ProviderState, now
   const stale = isStateStale(state, nowMs, staleAfterMs);
   const fiveHour = percentText(mainWindow(state, 'fiveHour'), nowMs, stale);
   const weekly = percentText(mainWindow(state, 'weekly'), nowMs, stale);
-  return `${PROVIDER_TITLES[provider]}: ${fiveHour} / ${weekly}`;
+  return `${PROVIDER_TITLES[provider]}:[${fiveHour}/${weekly}]`;
 }
 
 export function statusBarText(
@@ -38,7 +38,7 @@ export function statusBarText(
   staleAfterMs: number = DEFAULT_STALE_AFTER_MS,
   providers: readonly Provider[] = PROVIDERS,
 ): string {
-  return providers.map((provider) => providerStatusText(provider, view.states[provider], nowMs, staleAfterMs)).join('  ');
+  return providers.map((provider) => providerStatusText(provider, view.states[provider], nowMs, staleAfterMs)).join(' ');
 }
 
 /**
