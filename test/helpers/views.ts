@@ -54,9 +54,14 @@ export function okState(windows: UsageWindow[], provider: Provider = 'codex', ov
 
 export const EMPTY: ProviderState = { status: 'unknown', snapshot: null, lastAttemptAtMs: null };
 
-export function view(states: Partial<Record<Provider, ProviderState>>, refreshing: Partial<Record<Provider, boolean>> = {}): UsageView {
+export function view(
+  states: Partial<Record<Provider, ProviderState>>,
+  refreshing: Partial<Record<Provider, boolean>> = {},
+  enabled: Partial<Record<Provider, boolean>> = {},
+): UsageView {
   return {
     states: { claude: states.claude ?? EMPTY, codex: states.codex ?? EMPTY },
     refreshing: { claude: refreshing.claude ?? false, codex: refreshing.codex ?? false },
+    enabled: { claude: enabled.claude ?? true, codex: enabled.codex ?? true },
   };
 }

@@ -2,7 +2,16 @@ import { PROVIDERS, type Provider, type ProviderIssue, type ProviderState, type 
 import { MIN_CLAUDE_VERSION } from '../providers/claude/parse';
 import type { UsageView } from '../services/usageManager';
 import { DEFAULT_STALE_AFTER_MS, type Translate } from '../time';
-import type { CardModel, NoticeModel, PanelModel, WindowModel } from './protocol';
+import type {
+  CardModel,
+  NoticeAction,
+  NoticeActionModel,
+  NoticeKind,
+  NoticeModel,
+  PanelModel,
+  WelcomeModel,
+  WindowModel,
+} from './protocol';
 
 /*
  * What the panel and the status bar show of the provider states, with the strings translated by the given function
@@ -73,49 +82,110 @@ const ISSUE_MESSAGES: Record<Exclude<ProviderIssue, 'claudeUnsupportedVersion'>,
   'codex-rpcError': 'The Codex CLI returned an error.',
 };
 
+const SETTING_ISSUES: ReadonlySet<ProviderIssue> = new Set(['cliSettingNotRunnable', 'cliScriptShim']);
+
+/** The buttons of a notice, in the order shown. */
+function actions(t: Translate, ...names: NoticeAction[]): NoticeActionModel[] {
+  const labels: Record<NoticeAction, string> = {
+    refresh: t('Refresh'),
+    install: t('Installation guide'),
+    executablePath: t('Set the path'),
+    diagnostics: t('Show log'),
+  };
+  return names.map((action) => ({ action, label: labels[action] }));
+}
+
+function notice(
+  kind: NoticeKind,
+  label: string,
+  message: string,
+  detail: string,
+  command: string | null,
+  buttons: NoticeActionModel[],
+): NoticeModel {
+  return { kind, label, message, detail, command, actions: buttons };
+}
+
+/** What a CLI that cannot be used needs: installing, the path setting, or a look at the log. */
+function notConfiguredNotice(provider: Provider, state: ProviderState, detail: string, t: Translate): NoticeModel {
+  if (state.issue === 'cliNotFound') {
+    return notice(
+      'notConfigured',
+      t('CLI not found'),
+      provider === 'claude'
+        ? t('Install the Claude Code CLI, or set aiUsagePanel.claude.executablePath to its path. The Claude Code extension for VS Code alone is not enough: the claude command is needed.')
+        : t('Install the Codex CLI, or set aiUsagePanel.codex.executablePath to its path.'),
+      detail,
+      null,
+      actions(t, 'install', 'executablePath', 'diagnostics'),
+    );
+  }
+  return notice(
+    'notConfigured',
+    t('CLI unavailable'),
+    // Not only a missing CLI: the detail tells the cause (see ProviderIssue).
+    provider === 'claude' ? t('Could not use the Claude Code CLI (claude).') : t('Could not use the Codex CLI (codex).'),
+    detail,
+    null,
+    state.issue !== undefined && SETTING_ISSUES.has(state.issue)
+      ? actions(t, 'executablePath', 'diagnostics')
+      : actions(t, 'diagnostics'),
+  );
+}
+
 function statusNotice(provider: Provider, state: ProviderState, t: Translate): NoticeModel | null {
-  const guide = { action: 'guide', actionLabel: t('Show details') } as const;
   if (state.issue === 'claudeUnsupportedVersion') {
-    return {
-      kind: 'unsupported',
-      label: t('Unsupported CLI version'),
-      message: t('Update the Claude Code CLI to version {0} or later.', MIN_CLAUDE_VERSION.join('.')),
-      detail: '',
-      ...guide,
-    };
+    return notice(
+      'unsupported',
+      t('Unsupported CLI version'),
+      t('Update the Claude Code CLI to version {0} or later, for example with claude update.', MIN_CLAUDE_VERSION.join('.')),
+      '',
+      'claude update',
+      actions(t, 'install', 'refresh', 'diagnostics'),
+    );
   }
   const detail = state.issue === undefined ? '' : t(ISSUE_MESSAGES[state.issue]);
   switch (state.status) {
     case 'notConfigured':
-      return {
-        kind: 'notConfigured',
-        label: t('CLI unavailable'),
-        // Not only a missing CLI: the detail tells the cause (see ProviderIssue).
-        message: provider === 'claude' ? t('Could not use the Claude Code CLI (claude).') : t('Could not use the Codex CLI (codex).'),
-        detail,
-        ...guide,
-      };
+      return notConfiguredNotice(provider, state, detail, t);
     case 'unauthenticated':
-      return {
-        kind: 'unauthenticated',
-        label: t('Not signed in'),
-        message: provider === 'claude' ? t('Claude Code is not signed in.') : t('Codex is not signed in.'),
-        detail,
-        ...guide,
-      };
+      return provider === 'claude'
+        ? notice(
+            'unauthenticated',
+            t('Not signed in'),
+            t('Claude Code is not signed in. Run claude in a terminal, sign in with your Claude account, then refresh.'),
+            detail,
+            'claude',
+            actions(t, 'refresh', 'diagnostics'),
+          )
+        : notice(
+            'unauthenticated',
+            t('Not signed in'),
+            t('Codex is not signed in. Run codex login in a terminal, sign in with ChatGPT, then refresh.'),
+            detail,
+            'codex login',
+            actions(t, 'refresh', 'diagnostics'),
+          );
     case 'unsupported':
-      return {
-        kind: 'unsupported',
-        label: t('No usage limits'),
-        message:
-          provider === 'claude'
-            ? t('Usage limits are only available when Claude Code is signed in with a Claude subscription.')
-            : t('Usage limits are only available when Codex is signed in with ChatGPT.'),
-        detail,
-        ...guide,
-      };
+      return provider === 'claude'
+        ? notice(
+            'unsupported',
+            t('No usage limits'),
+            t('Usage limits are only available when Claude Code is signed in with a Claude subscription (such as Pro or Max). Signed in with an API key or through a third-party provider such as Amazon Bedrock or Google Vertex AI, no limits are shown.'),
+            detail,
+            null,
+            actions(t, 'refresh', 'diagnostics'),
+          )
+        : notice(
+            'unsupported',
+            t('No usage limits'),
+            t('Usage limits are only available when Codex is signed in with ChatGPT. Signed in with an API key, no limits are shown. To sign in with ChatGPT, run codex login in a terminal.'),
+            detail,
+            'codex login',
+            actions(t, 'refresh', 'diagnostics'),
+          );
     case 'error':
-      return { kind: 'error', label: t('Error'), message: t('Could not read the usage.'), detail, ...guide };
+      return notice('error', t('Error'), t('Could not read the usage.'), detail, null, actions(t, 'refresh', 'diagnostics'));
     default:
       return null;
   }
@@ -129,10 +199,10 @@ export function providerNotices(provider: Provider, state: ProviderState, t: Tra
     notices.push({
       kind: 'stopped',
       label: t('Automatic refresh stopped'),
-      message: t('Automatic refresh resumes after a manual refresh verifies the usage check.'),
+      message: t('The automatic refresh was stopped because it could not be confirmed that reading the usage did not use the limits. A manual refresh checks again and resumes it.'),
       detail: '',
-      action: 'refresh',
-      actionLabel: t('Refresh to resume'),
+      command: null,
+      actions: [{ action: 'refresh', label: t('Refresh to resume') }, ...actions(t, 'diagnostics')],
     });
   }
   return notices;
@@ -190,6 +260,28 @@ export function buildStrings(t: Translate): Record<string, string> {
   return Object.fromEntries(WEBVIEW_MESSAGES.map((message) => [message, t(message)]));
 }
 
+/** The block above the cards, or in their place when no provider is on. */
+export function buildWelcome(view: UsageView, t: Translate): WelcomeModel | null {
+  const enabled = PROVIDERS.filter((provider) => view.enabled[provider]);
+  if (enabled.length === 0) {
+    return {
+      kind: 'noneEnabled',
+      title: t('Claude and Codex are turned off'),
+      message: t('Turn on aiUsagePanel.claude.enabled or aiUsagePanel.codex.enabled in the settings to show their usage.'),
+      settingsLabel: t('Open Settings'),
+    };
+  }
+  if (enabled.every((provider) => view.states[provider].status === 'notConfigured')) {
+    return {
+      kind: 'setup',
+      title: t('Set up a CLI to get started'),
+      message: t('AI Usage Panel reads the usage limits with the CLI of each service, using the sign-in you already have. Install the CLI of a service that is turned on and sign in with it: each card below tells what is missing.'),
+      settingsLabel: null,
+    };
+  }
+  return null;
+}
+
 export function buildPanelModel(
   view: UsageView,
   t: Translate,
@@ -197,7 +289,8 @@ export function buildPanelModel(
   staleAfterMs: number = DEFAULT_STALE_AFTER_MS,
 ): PanelModel {
   return {
-    cards: PROVIDERS.map((provider) => buildCard(provider, view, t)),
+    cards: PROVIDERS.filter((provider) => view.enabled[provider]).map((provider) => buildCard(provider, view, t)),
+    welcome: buildWelcome(view, t),
     staleAfterMs,
     language,
     strings: buildStrings(t),

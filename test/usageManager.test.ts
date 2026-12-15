@@ -107,6 +107,58 @@ describe('UsageManager', () => {
     expect(seen).toEqual([true, false]);
   });
 
+  it('tells the observer when a shown run starts and ends, with its outcome and duration', async () => {
+    const events: unknown[][] = [];
+    let now = 1_000;
+    const manager = new UsageManager(
+      { claude: new FakeSource(), codex: new FakeSource() },
+      async () => undefined,
+      {
+        started: (...args) => events.push(['started', ...args]),
+        finished: (...args) => events.push(['finished', ...args]),
+      },
+      () => now,
+    );
+    const read = deferred<RefreshOutcome>();
+    const tracked = manager.track('codex', () => read.promise);
+    const outcome = tracked('manual');
+    now = 3_500;
+    read.resolve('success');
+    await outcome;
+    expect(events).toEqual([
+      ['started', 'codex', 'manual'],
+      ['finished', 'codex', 'manual', 'success', 2_500],
+    ]);
+  });
+
+  it('does not tell the observer about a run that is not shown, and tells "error" for a run that throws', async () => {
+    const events: unknown[][] = [];
+    const manager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, async () => undefined, {
+      started: (...args) => events.push(['started', ...args]),
+      finished: (provider, trigger, outcome) => events.push(['finished', provider, trigger, outcome]),
+    });
+    await manager.track('claude', async (): Promise<RefreshOutcome> => 'halt', () => false)('auto');
+    expect(events).toEqual([]);
+    await expect(manager.track('codex', () => Promise.reject(new Error('failed')))('auto')).rejects.toThrow('failed');
+    expect(events).toEqual([
+      ['started', 'codex', 'auto'],
+      ['finished', 'codex', 'auto', 'error'],
+    ]);
+  });
+
+  it('shows whether each provider is turned on, and tells the views when it changes', () => {
+    const manager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, async () => undefined);
+    const listener = vi.fn();
+    manager.onDidChange(listener);
+    expect(manager.view.enabled).toEqual({ claude: true, codex: true });
+    manager.setEnabled('codex', false);
+    manager.setEnabled('codex', false);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener.mock.calls[0][0].enabled).toEqual({ claude: true, codex: false });
+    manager.redraw();
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
   it('ends the refreshing state when the run throws', async () => {
     const manager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, async () => undefined);
     const tracked = manager.track('codex', () => Promise.reject(new Error('failed')));

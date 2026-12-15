@@ -269,4 +269,83 @@ describe('RefreshScheduler', () => {
     await s.refresh();
     expect(run).toHaveBeenCalledTimes(1);
   });
+
+  it('does not refresh or keep a timer while paused, and refreshes at once when resumed', async () => {
+    const { run, scheduler: s } = scheduler([]);
+    await s.refresh();
+    expect(vi.getTimerCount()).toBe(1);
+    s.pause();
+    expect(s.isPaused).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    await s.refresh('manual');
+    await s.refreshAgain();
+    s.setIntervalMs(MINUTE);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(run).toHaveBeenCalledTimes(1);
+
+    await s.resume();
+    expect(s.isPaused).toBe(false);
+    expect(run).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(run).toHaveBeenCalledTimes(3);
+    s.dispose();
+  });
+
+  it('schedules nothing after a refresh that was running when paused', async () => {
+    let finish: (outcome: RefreshOutcome) => void = () => undefined;
+    const run = vi.fn(() => new Promise<RefreshOutcome>((resolve) => (finish = resolve)));
+    const s = new RefreshScheduler(run, 5 * MINUTE);
+    const running = s.refresh();
+    s.pause();
+    finish('success');
+    await running;
+    expect(vi.getTimerCount()).toBe(0);
+    s.dispose();
+  });
+
+  it('forgets the backoff when resumed, after the refresh that was running has ended', async () => {
+    let finish: (outcome: RefreshOutcome) => void = () => undefined;
+    const run = vi.fn(() => new Promise<RefreshOutcome>((resolve) => (finish = resolve)));
+    const s = new RefreshScheduler(run, 5 * MINUTE);
+    void s.refresh();
+    finish('failure');
+    await vi.waitFor(() => expect(s.consecutiveFailures).toBe(1));
+    const running = s.refresh('manual');
+    s.pause();
+    const resumed = s.resume();
+    finish('interrupted');
+    await running;
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3));
+    finish('success');
+    await resumed;
+    expect(s.consecutiveFailures).toBe(0);
+    s.dispose();
+  });
+
+  it('does nothing when resumed without being paused', async () => {
+    const { run, scheduler: s } = scheduler([]);
+    await s.resume();
+    expect(run).not.toHaveBeenCalled();
+    s.dispose();
+  });
+
+  it('does not run an interrupted manual refresh as manual after a pause and resume', async () => {
+    let finish: (outcome: RefreshOutcome) => void = () => undefined;
+    const triggers: RefreshTrigger[] = [];
+    const run = vi.fn((trigger: RefreshTrigger) => {
+      triggers.push(trigger);
+      return new Promise<RefreshOutcome>((resolve) => (finish = resolve));
+    });
+    const s = new RefreshScheduler(run, 5 * MINUTE);
+    const running = s.refresh('manual');
+    s.pause();
+    finish('interrupted');
+    await running;
+    const resumed = s.resume();
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    finish('halt');
+    await resumed;
+    expect(triggers).toEqual(['manual', 'auto']);
+    s.dispose();
+  });
 });

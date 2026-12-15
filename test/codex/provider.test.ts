@@ -131,6 +131,11 @@ describe('CodexProvider', () => {
     expect(isAlive(h.children[0].pid)).toBe(true);
 
     expect(h.logs.some((line) => /wrote 2 lines to stderr \(1 errors, 1 warnings\)/.test(line))).toBe(true);
+    // The version and the path of the CLI, once for the process, without the rest of the user agent.
+    expect(h.logs.filter((line) => line.includes('app-server started'))).toEqual([
+      `Codex: app-server started (Codex CLI 0.172.0 at ${CODEX_PATH}, from PATH)`,
+    ]);
+    expect(h.logs.join('\n')).not.toMatch(/Ubuntu|codexHome|<codex-home>/);
     expectNoSecrets(h);
   });
 

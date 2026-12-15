@@ -9,6 +9,7 @@ import {
   isStale,
   remainingLevel,
   remainingPercent,
+  staleAfterMs,
   windowStatus,
   type Translate,
 } from '../src/time';
@@ -165,5 +166,21 @@ describe('l10n', () => {
     // Runs after the tests above, which have collected the messages.
     expect(messages.size).toBeGreaterThan(0);
     expect([...messages].filter((message) => !(message in ja))).toEqual([]);
+  });
+});
+
+describe('staleAfterMs', () => {
+  it.each([
+    [15, 15 * MINUTE],
+    [1, MINUTE],
+    [0, MINUTE],
+    [-3, MINUTE],
+    [2.5, 2.5 * MINUTE],
+    [100_000, 1440 * MINUTE],
+    [undefined, 15 * MINUTE],
+    ['30', 15 * MINUTE],
+    [Number.NaN, 15 * MINUTE],
+  ])('is %s minutes → %s ms', (value, expected) => {
+    expect(staleAfterMs(value)).toBe(expected);
   });
 });

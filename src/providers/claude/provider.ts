@@ -118,6 +118,8 @@ class SetupError extends Error {
   }
 }
 
+type FoundExecutable = Extract<ExecutableResult, { kind: 'found' }>;
+
 function spawnCode(error: unknown): string {
   const code = errorCode(error);
   return typeof code === 'string' ? code : 'unknown';
@@ -134,6 +136,8 @@ export class ClaudeProvider {
   private inFlight: Promise<ProviderState | null> | null = null;
   /** Warnings about the setup, logged once until a read succeeds or the provider restarts. */
   private readonly loggedWarnings = new Set<string>();
+  /** The CLI version and path logged last, so that they are logged again only when they change. */
+  private loggedCli = '';
   /** Increased by restart(), so that a refresh that started before it does not report its result. */
   private generation = 0;
   private disposed = false;
@@ -197,6 +201,7 @@ export class ClaudeProvider {
   restart(): Promise<void> {
     this.generation++;
     this.loggedWarnings.clear();
+    this.loggedCli = '';
     return this.stopProcesses();
   }
 
@@ -239,7 +244,8 @@ export class ClaudeProvider {
         if (overtaken()) throw new InterruptedError();
         if (trigger === 'auto' && stopped) return null;
         onReading?.();
-        const executable = await this.findExecutable();
+        const found = await this.findExecutable();
+        const executable = found.path;
         if (overtaken()) throw new InterruptedError();
         const directory = await prepareWorkDirectory(this.options.globalStorage, this.options.workspaceFolders());
         if (directory === null) {
@@ -247,7 +253,7 @@ export class ClaudeProvider {
         }
         workDirectory = directory;
         if (overtaken()) throw new InterruptedError();
-        await this.verifyVersion(executable, directory.path);
+        await this.verifyVersion(found, directory.path);
         if (overtaken()) throw new InterruptedError();
 
         await guard.markPending();
@@ -333,13 +339,19 @@ export class ClaudeProvider {
     }
   }
 
-  private async verifyVersion(executable: string, cwd: string): Promise<void> {
-    const version = await this.run(executable, ['--version'], cwd, this.versionTimeoutMs);
+  private async verifyVersion(executable: FoundExecutable, cwd: string): Promise<void> {
+    const version = await this.run(executable.path, ['--version'], cwd, this.versionTimeoutMs);
     this.checkSpawned(version);
     const parsed = version.code === 0 && !version.timedOut && !version.overflowed
       ? parseClaudeVersion(version.stdout)
       : null;
     if (parsed === null) throw new RefreshError('could not read the version of the Claude Code CLI', 'claudeVersionRead');
+    // Logged when it changes, not at every refresh. The path is the one of the setting or PATH, not a working directory.
+    const cli = `Claude: Claude Code CLI ${parsed.join('.')} at ${executable.path} (${executable.source === 'setting' ? 'from aiUsagePanel.claude.executablePath' : 'from PATH'})`;
+    if (cli !== this.loggedCli) {
+      this.loggedCli = cli;
+      this.options.log.info(cli);
+    }
     if (!isVerifiedVersion(parsed)) {
       throw new SetupError(
         'unsupported',
@@ -349,7 +361,7 @@ export class ClaudeProvider {
     }
   }
 
-  private async findExecutable(): Promise<string> {
+  private async findExecutable(): Promise<FoundExecutable> {
     const executable = await this.options.findExecutable();
     if (executable.ignoredSetting) {
       this.warnOnce('Claude: aiUsagePanel.claude.executablePath is not an absolute path and is ignored');
@@ -370,7 +382,7 @@ export class ClaudeProvider {
         'cliScriptShim',
       );
     }
-    return executable.path;
+    return executable;
   }
 
   /** A process that could not be started: the CLI cannot be run, or another error. */

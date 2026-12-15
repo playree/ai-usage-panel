@@ -134,6 +134,18 @@ function expectNoSecrets(h: Harness): void {
 }
 
 describe('ClaudeProvider', () => {
+  it('logs the version and the path of the CLI when they change', async () => {
+    const h = createHarness();
+    expect((await h.provider.refresh()).status).toBe('ok');
+    expect((await h.provider.refresh()).status).toBe('ok');
+    const line = `Claude: Claude Code CLI 2.1.346 at ${CLAUDE_PATH} (from PATH)`;
+    expect(h.logs.filter((entry) => entry.includes('Claude Code CLI 2.1'))).toEqual([line]);
+    await h.provider.restart();
+    await h.provider.refresh();
+    expect(h.logs.filter((entry) => entry === line)).toHaveLength(2);
+    expectNoSecrets(h);
+  });
+
   it('reads the 5-hour and weekly limits with /usage and saves them', async () => {
     const h = createHarness();
     const state = await h.provider.refresh();

@@ -2,7 +2,7 @@ import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams, type SpawnOpti
 import type { ProviderIssue, ProviderState, UsageSnapshot } from '../../model';
 import type { RefreshOutcome } from '../../services/scheduler';
 import type { ExecutableResult } from '../executable';
-import { mergeRateLimitsUpdate, parseAccount, parseRateLimits, toSnapshot, type CodexLimits } from './parse';
+import { mergeRateLimitsUpdate, parseAccount, parseCodexVersion, parseRateLimits, toSnapshot, type CodexLimits } from './parse';
 import { JsonRpcClient, RpcRequestError, type RpcNotification } from './rpc';
 import { prepareWorkDirectory, type WorkDirectory } from '../workDirectory';
 
@@ -299,7 +299,7 @@ export class CodexProvider {
     let session: Session;
     try {
       if (generation !== this.generation || this.disposed) throw new RestartedError();
-      session = this.startSession(executable.path, workDirectory);
+      session = this.startSession(executable, workDirectory);
     } catch (error) {
       await this.cleanupWorkDirectory(workDirectory);
       throw error;
@@ -309,8 +309,8 @@ export class CodexProvider {
     return session;
   }
 
-  private startSession(command: string, workDirectory: WorkDirectory): Session {
-    const child = this.spawn(command, ['app-server'], {
+  private startSession(executable: Extract<ExecutableResult, { kind: 'found' }>, workDirectory: WorkDirectory): Session {
+    const child = this.spawn(executable.path, ['app-server'], {
       cwd: workDirectory.path,
       shell: false,
       windowsHide: true,
@@ -348,7 +348,7 @@ export class CodexProvider {
     child.stdin.on('error', () => undefined);
 
     session.ready = (async () => {
-      await session.client.request(
+      const initialized = await session.client.request(
         'initialize',
         {
           clientInfo: { name: 'ai-usage-panel', title: 'AI Usage Panel', version: this.options.clientVersion },
@@ -357,6 +357,13 @@ export class CodexProvider {
         this.requestTimeoutMs,
       );
       session.client.notify('initialized');
+      if (this.session === session) {
+        // The path is the one of the setting or PATH, not the working directory of the process.
+        const source = executable.source === 'setting' ? 'from aiUsagePanel.codex.executablePath' : 'from PATH';
+        this.options.log.info(
+          `Codex: app-server started (Codex CLI ${parseCodexVersion(initialized) ?? 'version unknown'} at ${executable.path}, ${source})`,
+        );
+      }
     })();
     // The caller awaits ready; this only keeps a failure that nobody awaits from being reported as unhandled.
     session.ready.catch(() => undefined);

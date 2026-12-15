@@ -2,15 +2,18 @@ import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import type { Provider } from '../model';
 import type { UsageManager } from '../services/usageManager';
-import { isWebviewMessage, type HostMessage } from './protocol';
+import { isWebviewMessage, type HostMessage, type NoticeAction } from './protocol';
 import { buildPanelModel } from './viewModel';
 
 export const PANEL_VIEW_ID = 'aiUsagePanel.panel';
 
 export type PanelActions = {
   refresh: () => void;
-  /** Shows how to set up the provider (for now, the output channel). */
-  showGuide: (provider: Provider) => void;
+  /** A button of a notice of the provider's card. */
+  runNoticeAction: (provider: Provider, action: NoticeAction) => void;
+  openSettings: () => void;
+  /** `aiUsagePanel.staleAfterMinutes` in milliseconds. */
+  staleAfterMs: () => number;
 };
 
 /**
@@ -35,7 +38,7 @@ export class UsagePanelProvider implements vscode.WebviewViewProvider {
       if (!webviewView.visible) return;
       const message: HostMessage = {
         type: 'update',
-        model: buildPanelModel(this.manager.view, vscode.l10n.t, vscode.env.language),
+        model: buildPanelModel(this.manager.view, vscode.l10n.t, vscode.env.language, this.actions.staleAfterMs()),
       };
       void webview.postMessage(message);
     };
@@ -52,8 +55,11 @@ export class UsagePanelProvider implements vscode.WebviewViewProvider {
           case 'refresh':
             this.actions.refresh();
             break;
-          case 'guide':
-            this.actions.showGuide(message.provider);
+          case 'action':
+            this.actions.runNoticeAction(message.provider, message.action);
+            break;
+          case 'openSettings':
+            this.actions.openSettings();
             break;
         }
       }),

@@ -51,6 +51,8 @@ export class RefreshScheduler {
   private halted = false;
   /** A manual refresh that has not run yet: it shared an automatic one that did not read, or it was interrupted. */
   private manualPending = false;
+  /** Set by pause() (the provider is turned off): nothing runs and nothing is scheduled until resume(). */
+  private paused = false;
   private disposed = false;
 
   constructor(
@@ -68,12 +70,16 @@ export class RefreshScheduler {
     return this.halted;
   }
 
+  get isPaused(): boolean {
+    return this.paused;
+  }
+
   /**
    * Refreshes now, unless a refresh is already running: then it resolves when that one ends (a manual refresh runs
    * after it if that one was halted or interrupted). The next refresh is scheduled from the end of this one.
    */
   refresh(trigger: RefreshTrigger = 'auto'): Promise<void> {
-    if (this.disposed) return Promise.resolve();
+    if (this.disposed || this.paused) return Promise.resolve();
     if (trigger === 'manual') this.manualPending = true;
     if (this.running !== null) {
       return trigger === 'auto' ? this.running : this.running.then(() => this.refreshIfManualPending());
@@ -83,7 +89,7 @@ export class RefreshScheduler {
     this.manualPending = false;
     this.running = this.runOnce(runTrigger).finally(() => {
       this.running = null;
-      if (!this.disposed) this.schedule(this.halted ? this.intervalMs : nextDelayMs(this.intervalMs, this.failures));
+      if (!this.disposed && !this.paused) this.schedule(this.halted ? this.intervalMs : nextDelayMs(this.intervalMs, this.failures));
     });
     return this.running;
   }
@@ -103,7 +109,31 @@ export class RefreshScheduler {
    */
   setIntervalMs(intervalMs: number): void {
     this.intervalMs = intervalMs;
-    if (!this.disposed && this.running === null && (this.halted || this.failures === 0)) this.schedule(intervalMs);
+    if (!this.disposed && !this.paused && this.running === null && (this.halted || this.failures === 0)) this.schedule(intervalMs);
+  }
+
+  /**
+   * Stops refreshing until resume() (the provider was turned off). A refresh that is running ends without scheduling
+   * another one; a manual refresh that was waiting, or that is running and gets interrupted, is dropped: resume()
+   * refreshes as an automatic refresh.
+   */
+  pause(): void {
+    if (this.disposed) return;
+    this.paused = true;
+    this.manualPending = false;
+    this.clearTimer();
+  }
+
+  /**
+   * Starts refreshing again after pause(): once the refresh that is running (if any) has ended, it refreshes at once
+   * and goes on at the interval. The backoff of earlier failures is forgotten.
+   */
+  resume(): Promise<void> {
+    if (this.disposed || !this.paused) return Promise.resolve();
+    this.paused = false;
+    this.failures = 0;
+    this.manualPending = false;
+    return this.refreshAgain();
   }
 
   /** Stops the timer. A refresh that is running ends without scheduling another one. */
@@ -129,7 +159,7 @@ export class RefreshScheduler {
     else if (outcome !== 'interrupted') this.halted = false;
     // A read (even an automatic one) answers a manual refresh asked for while it ran; an interrupted manual one runs again.
     if (outcome === 'success' || outcome === 'failure') this.manualPending = false;
-    else if (outcome === 'interrupted' && trigger === 'manual') this.manualPending = true;
+    else if (outcome === 'interrupted' && trigger === 'manual' && !this.paused) this.manualPending = true;
   }
 
   private schedule(delayMs: number): void {
