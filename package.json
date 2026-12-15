@@ -75,6 +75,11 @@
         "category": "AI Usage Panel"
       },
       {
+        "command": "aiUsagePanel.openDiagnostics",
+        "title": "%command.openDiagnostics.title%",
+        "category": "AI Usage Panel"
+      },
+      {
         "command": "aiUsagePanel.openSettings",
         "title": "%command.openSettings.title%",
         "category": "AI Usage Panel",
@@ -113,29 +118,53 @@
     "configuration": {
       "title": "AI Usage Panel",
       "properties": {
-        "aiUsagePanel.refreshIntervalSeconds": {
-          "type": "number",
-          "default": 300,
-          "minimum": 60,
-          "maximum": 86400,
-          "markdownDescription": "%config.refreshIntervalSeconds.description%"
+        "aiUsagePanel.claude.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "%config.claude.enabled.description%",
+          "order": 0
         },
         "aiUsagePanel.claude.executablePath": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "%config.claude.executablePath.description%"
+          "markdownDescription": "%config.claude.executablePath.description%",
+          "order": 1
+        },
+        "aiUsagePanel.codex.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "%config.codex.enabled.description%",
+          "order": 2
         },
         "aiUsagePanel.codex.executablePath": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "%config.codex.executablePath.description%"
+          "markdownDescription": "%config.codex.executablePath.description%",
+          "order": 3
+        },
+        "aiUsagePanel.refreshIntervalSeconds": {
+          "type": "number",
+          "default": 300,
+          "minimum": 60,
+          "maximum": 86400,
+          "markdownDescription": "%config.refreshIntervalSeconds.description%",
+          "order": 4
+        },
+        "aiUsagePanel.staleAfterMinutes": {
+          "type": "number",
+          "default": 15,
+          "minimum": 1,
+          "maximum": 1440,
+          "markdownDescription": "%config.staleAfterMinutes.description%",
+          "order": 5
         },
         "aiUsagePanel.statusBar.enabled": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "%config.statusBar.enabled.description%"
+          "markdownDescription": "%config.statusBar.enabled.description%",
+          "order": 6
         }
       }
     }

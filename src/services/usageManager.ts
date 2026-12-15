@@ -15,22 +15,35 @@ export type UsageView = {
   states: Record<Provider, ProviderState>;
   /** Whether a read of the provider (automatic or manual) is running. */
   refreshing: Record<Provider, boolean>;
+  /** Whether the provider is turned on (`aiUsagePanel.<provider>.enabled`): one that is off is not shown. */
+  enabled: Record<Provider, boolean>;
+};
+
+/** Told when a shown run of a provider's scheduler starts and ends, for the output channel. */
+export type RunObserver = {
+  started(provider: Provider, trigger: RefreshTrigger): void;
+  finished(provider: Provider, trigger: RefreshTrigger, outcome: RefreshOutcome | 'error', durationMs: number): void;
 };
 
 export class UsageManager {
   private readonly listeners = new Set<(view: UsageView) => void>();
   private readonly subscriptions: Array<{ dispose(): void }>;
   private readonly running: Record<Provider, number> = { claude: 0, codex: 0 };
+  private readonly enabled: Record<Provider, boolean> = { claude: true, codex: true };
   private manualRefresh: Promise<void> | null = null;
   private disposed = false;
 
   /**
    * @param refreshAll Reads every provider on demand (the schedulers' manual refresh). It is called by refreshAll(),
    * after the constructor has returned.
+   * @param observer Told when the runs wrapped by track() start and end.
+   * @param now The clock for the run durations.
    */
   constructor(
     private readonly sources: Record<Provider, ProviderSource>,
     private readonly refreshAllProviders: () => Promise<unknown>,
+    private readonly observer?: RunObserver,
+    private readonly now: () => number = Date.now,
   ) {
     this.subscriptions = (Object.keys(sources) as Provider[]).map((provider) =>
       sources[provider].onDidChangeState(() => this.fire()),
@@ -41,7 +54,20 @@ export class UsageManager {
     return {
       states: { claude: this.sources.claude.currentState, codex: this.sources.codex.currentState },
       refreshing: { claude: this.running.claude > 0, codex: this.running.codex > 0 },
+      enabled: { ...this.enabled },
     };
+  }
+
+  /** Shows or hides a provider in the views. Its scheduler is paused or resumed by the caller. */
+  setEnabled(provider: Provider, enabled: boolean): void {
+    if (this.enabled[provider] === enabled) return;
+    this.enabled[provider] = enabled;
+    this.fire();
+  }
+
+  /** Tells the views to draw again, for example after a setting of theirs changed. */
+  redraw(): void {
+    this.fire();
   }
 
   /** Whether any provider is reading now. */
@@ -69,18 +95,24 @@ export class UsageManager {
   ): (trigger: RefreshTrigger) => Promise<RefreshOutcome> {
     return async (trigger) => {
       let shown = false;
+      let startedAtMs = 0;
       const reading = (): void => {
         if (shown) return;
         shown = true;
+        startedAtMs = this.now();
+        this.observer?.started(provider, trigger);
         this.running[provider]++;
         this.fire();
       };
       if (showsFromStart(trigger)) reading();
+      let outcome: RefreshOutcome | 'error' = 'error';
       try {
-        return await run(trigger, reading);
+        outcome = await run(trigger, reading);
+        return outcome;
       } finally {
         if (shown) {
           this.running[provider]--;
+          this.observer?.finished(provider, trigger, outcome, this.now() - startedAtMs);
           this.fire();
         }
       }

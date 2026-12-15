@@ -15,6 +15,14 @@ const DAY_MINUTES = 24 * HOUR_MINUTES;
 
 /** How old a snapshot may be before it is shown as stale. */
 export const DEFAULT_STALE_AFTER_MS = 15 * MINUTE_MS;
+export const MIN_STALE_AFTER_MINUTES = 1;
+export const MAX_STALE_AFTER_MINUTES = 1440;
+
+/** `aiUsagePanel.staleAfterMinutes` in milliseconds: the default when it is not a number, clamped otherwise. */
+export function staleAfterMs(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_STALE_AFTER_MS;
+  return Math.min(MAX_STALE_AFTER_MINUTES, Math.max(MIN_STALE_AFTER_MINUTES, value)) * MINUTE_MS;
+}
 
 /** The remaining percentage to show: 100 − used, rounded to a whole number from 0 to 100 (99.6% used → 0% left). */
 export function remainingPercent(usedPercent: number | null): number | null {

@@ -36,4 +36,40 @@ describe('package.json', () => {
     const en = Object.keys(readJson('package.nls.json') as object).sort();
     expect(en.filter((key) => !keys.includes(key))).toEqual([]);
   });
+
+  type Contributes = {
+    commands: Array<{ command: string; title: string; category?: string }>;
+    menus: { commandPalette: Array<{ command: string; when: string }> };
+    configuration: { properties: Record<string, { type: string; default: unknown; scope?: string; minimum?: number }> };
+  };
+  const contributes = (readJson('package.json') as { contributes: Contributes }).contributes;
+
+  it('has the settings with their defaults', () => {
+    const properties = contributes.configuration.properties;
+    expect(Object.fromEntries(Object.entries(properties).map(([key, value]) => [key, value.default]))).toEqual({
+      'aiUsagePanel.claude.enabled': true,
+      'aiUsagePanel.claude.executablePath': '',
+      'aiUsagePanel.codex.enabled': true,
+      'aiUsagePanel.codex.executablePath': '',
+      'aiUsagePanel.refreshIntervalSeconds': 300,
+      'aiUsagePanel.staleAfterMinutes': 15,
+      'aiUsagePanel.statusBar.enabled': true,
+    });
+    expect(properties['aiUsagePanel.refreshIntervalSeconds'].minimum).toBe(60);
+  });
+
+  it('does not let a workspace set the CLI to run', () => {
+    const properties = contributes.configuration.properties;
+    expect(properties['aiUsagePanel.claude.executablePath'].scope).toBe('machine');
+    expect(properties['aiUsagePanel.codex.executablePath'].scope).toBe('machine');
+  });
+
+  it.each(['aiUsagePanel.openPanel', 'aiUsagePanel.refresh', 'aiUsagePanel.openDiagnostics'])(
+    'shows the command %s in the command palette',
+    (id) => {
+      const command = contributes.commands.find((entry) => entry.command === id);
+      expect(command).toMatchObject({ category: 'AI Usage Panel', title: expect.stringMatching(/^%.+%$/) });
+      expect(contributes.menus.commandPalette.some((entry) => entry.command === id)).toBe(false);
+    },
+  );
 });

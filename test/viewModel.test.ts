@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProviderState } from '../src/model';
-import { buildCard, buildPanelModel, displayWindows, providerNotices, WEBVIEW_MESSAGES, windowLabel } from '../src/view/viewModel';
+import { buildCard, buildPanelModel, buildWelcome, displayWindows, providerNotices, WEBVIEW_MESSAGES, windowLabel } from '../src/view/viewModel';
 import { isWebviewMessage } from '../src/view/protocol';
 import { EMPTY, FIVE_HOUR, ja, MINUTE, NOW, okState, recordingTranslate, usageWindow, view, WEEKLY } from './helpers/views';
 
@@ -58,25 +58,58 @@ describe('providerNotices', () => {
     expect(providerNotices('codex', EMPTY, t)).toEqual([]);
   });
 
+  const notice = (overrides: Partial<ProviderState>): ProviderState => ({ ...EMPTY, lastAttemptAtMs: NOW, ...overrides });
+
   it.each([
-    ['claude', 'notConfigured', 'CLI unavailable', 'Could not use the Claude Code CLI (claude).'],
-    ['codex', 'notConfigured', 'CLI unavailable', 'Could not use the Codex CLI (codex).'],
-    ['claude', 'unauthenticated', 'Not signed in', 'Claude Code is not signed in.'],
-    ['codex', 'unauthenticated', 'Not signed in', 'Codex is not signed in.'],
+    ['claude', notice({ status: 'notConfigured', issue: 'cliNotFound' }), 'CLI not found', null, ['install', 'executablePath', 'diagnostics']],
+    ['codex', notice({ status: 'notConfigured', issue: 'cliNotFound' }), 'CLI not found', null, ['install', 'executablePath', 'diagnostics']],
+    ['claude', notice({ status: 'notConfigured', issue: 'cliSettingNotRunnable' }), 'CLI unavailable', null, ['executablePath', 'diagnostics']],
+    ['codex', notice({ status: 'notConfigured', issue: 'cliScriptShim' }), 'CLI unavailable', null, ['executablePath', 'diagnostics']],
+    ['codex', notice({ status: 'notConfigured', issue: 'cliStart' }), 'CLI unavailable', null, ['diagnostics']],
+    ['claude', notice({ status: 'notConfigured', issue: 'noWorkDirectory' }), 'CLI unavailable', null, ['diagnostics']],
+    ['claude', notice({ status: 'unauthenticated' }), 'Not signed in', 'claude', ['refresh', 'diagnostics']],
+    ['codex', notice({ status: 'unauthenticated' }), 'Not signed in', 'codex login', ['refresh', 'diagnostics']],
+    ['claude', notice({ status: 'unsupported' }), 'No usage limits', null, ['refresh', 'diagnostics']],
+    ['codex', notice({ status: 'unsupported' }), 'No usage limits', 'codex login', ['refresh', 'diagnostics']],
     [
       'claude',
-      'unsupported',
-      'No usage limits',
-      'Usage limits are only available when Claude Code is signed in with a Claude subscription.',
+      notice({ status: 'unsupported', issue: 'claudeUnsupportedVersion' }),
+      'Unsupported CLI version',
+      'claude update',
+      ['install', 'refresh', 'diagnostics'],
     ],
-    ['codex', 'unsupported', 'No usage limits', 'Usage limits are only available when Codex is signed in with ChatGPT.'],
-  ] as const)('tells %s %s apart in words, with a link to the guide', (provider, status, label, message) => {
-    // The cause of a CLI that cannot be used is in the detail (see below).
-    const state: ProviderState = { status, snapshot: null, lastAttemptAtMs: NOW };
-    expect(providerNotices(provider, state, t)).toEqual([
-      { kind: status, label, message, detail: '', action: 'guide', actionLabel: 'Show details' },
-    ]);
+  ] as const)('guides %s through %j', (provider, state, label, command, buttons) => {
+    const [first, ...rest] = providerNotices(provider, state, t);
+    expect(rest).toEqual([]);
+    expect(first).toMatchObject({ kind: state.status, label, command });
+    expect(first.actions.map(({ action }) => action)).toEqual(buttons);
     expect(providerNotices(provider, state, tJa)[0].label).toBe(ja[label]);
+  });
+
+  it('gives each setup state of a provider its own message', () => {
+    const states = [
+      notice({ status: 'notConfigured', issue: 'cliNotFound' }),
+      notice({ status: 'notConfigured', issue: 'cliStart' }),
+      notice({ status: 'unauthenticated' }),
+      notice({ status: 'unsupported' }),
+    ];
+    for (const provider of ['claude', 'codex'] as const) {
+      const messages = states.map((state) => providerNotices(provider, state, t)[0].message);
+      expect(new Set(messages).size).toBe(states.length);
+    }
+    const versionMessage = providerNotices('claude', notice({ status: 'unsupported', issue: 'claudeUnsupportedVersion' }), tJa)[0].message;
+    expect(versionMessage).toBe('Claude Code CLI をバージョン 2.1.346 以降に更新してください（例: claude update）。');
+  });
+
+  it('tells that the Claude Code extension alone is not enough when the CLI is not found', () => {
+    const [first] = providerNotices('claude', notice({ status: 'notConfigured', issue: 'cliNotFound' }), t);
+    expect(first.message).toContain('The Claude Code extension for VS Code alone is not enough');
+    expect(first.message).toContain('aiUsagePanel.claude.executablePath');
+  });
+
+  it('tells that only a subscription has limits', () => {
+    expect(providerNotices('claude', notice({ status: 'unsupported' }), t)[0].message).toContain('API key');
+    expect(providerNotices('codex', notice({ status: 'unsupported' }), t)[0].message).toContain('API key');
   });
 
   it.each([
@@ -91,7 +124,7 @@ describe('providerNotices', () => {
     ['noWorkDirectory', 'Could not prepare a working directory outside the workspace.', 'ワークスペースの外に作業ディレクトリを用意できませんでした。'],
   ] as const)('tells why the CLI cannot be used (%s)', (issue, english, japanese) => {
     const state: ProviderState = { status: 'notConfigured', snapshot: null, lastAttemptAtMs: NOW, issue };
-    expect(providerNotices('codex', state, t)[0]).toMatchObject({ label: 'CLI unavailable', detail: english });
+    expect(providerNotices('codex', state, t)[0]).toMatchObject({ kind: 'notConfigured', detail: english });
     expect(providerNotices('codex', state, tJa)[0].detail).toBe(japanese);
   });
 
@@ -102,8 +135,11 @@ describe('providerNotices', () => {
       label: 'Error',
       message: 'Could not read the usage.',
       detail: 'The Codex CLI did not respond in time.',
-      action: 'guide',
-      actionLabel: 'Show details',
+      command: null,
+      actions: [
+        { action: 'refresh', label: 'Refresh' },
+        { action: 'diagnostics', label: 'Show log' },
+      ],
     }]);
     expect(providerNotices('codex', state, tJa)[0].detail).toBe('Codex CLI から制限時間内に応答がありませんでした。');
     expect(buildCard('codex', view({ codex: state }), t).windows[0].usedPercent).toBe(22);
@@ -114,14 +150,25 @@ describe('providerNotices', () => {
     [
       { status: 'unsupported', issue: 'claudeUnsupportedVersion' },
       'CLI のバージョンが対象外',
-      'Claude Code CLI をバージョン 2.1.346 以降に更新してください。',
+      'Claude Code CLI をバージョン 2.1.346 以降に更新してください（例: claude update）。',
     ],
   ] as const)('shows %j alongside the stopped Claude refresh', (failure, label, message) => {
     const state: ProviderState = { ...EMPTY, ...failure, autoRefreshStopped: true };
     expect(providerNotices('claude', state, tJa)).toMatchObject([
-      { label, message, action: 'guide' },
-      { kind: 'stopped', label: '自動更新を停止中', action: 'refresh', actionLabel: '更新して再開' },
+      { label, message },
+      {
+        kind: 'stopped',
+        label: '自動更新を停止中',
+        actions: [{ action: 'refresh', label: '更新して再開' }, { action: 'diagnostics', label: 'ログを表示' }],
+      },
     ]);
+  });
+
+  it('tells why the automatic refresh of Claude stopped and how to resume it', () => {
+    const [stopped] = providerNotices('claude', { ...okState([FIVE_HOUR], 'claude'), autoRefreshStopped: true }, t);
+    expect(stopped.kind).toBe('stopped');
+    expect(stopped.message).toContain('could not be confirmed that reading the usage did not use the limits');
+    expect(stopped.message).toContain('A manual refresh');
   });
 
   it('localizes each known refresh failure', () => {
@@ -162,6 +209,32 @@ describe('buildPanelModel', () => {
     expect(model.language).toBe('en');
   });
 
+  it('leaves out the card of a provider that is turned off', () => {
+    const model = buildPanelModel(view({ codex: okState([FIVE_HOUR]) }, {}, { claude: false }), t, 'en');
+    expect(model.cards.map((card) => card.provider)).toEqual(['codex']);
+    expect(model.welcome).toBeNull();
+  });
+
+  it('shows no card and a button to the settings when both providers are turned off', () => {
+    const model = buildPanelModel(view({}, {}, { claude: false, codex: false }), tJa, 'ja');
+    expect(model.cards).toEqual([]);
+    expect(model.welcome).toMatchObject({ kind: 'noneEnabled', settingsLabel: '設定を開く' });
+  });
+
+  it('shows the setup welcome above the cards while no CLI of a provider that is on can be used', () => {
+    const missing: ProviderState = { status: 'notConfigured', snapshot: null, lastAttemptAtMs: NOW, issue: 'cliNotFound' };
+    expect(buildWelcome(view({ claude: missing, codex: missing }), t)).toMatchObject({ kind: 'setup', settingsLabel: null });
+    expect(buildWelcome(view({ claude: missing }, {}, { codex: false }), t)?.kind).toBe('setup');
+    expect(buildWelcome(view({ claude: missing, codex: okState([FIVE_HOUR]) }), t)).toBeNull();
+    expect(buildWelcome(view({ claude: missing }), t)).toBeNull();
+    const model = buildPanelModel(view({ claude: missing, codex: missing }), t, 'en');
+    expect(model.cards).toHaveLength(2);
+  });
+
+  it('passes the stale threshold of the setting', () => {
+    expect(buildPanelModel(view({}), t, 'en', 5 * MINUTE).staleAfterMs).toBe(5 * MINUTE);
+  });
+
   it('passes the translations of the webview messages', () => {
     const model = buildPanelModel(view({}), tJa, 'ja');
     expect(Object.keys(model.strings)).toEqual(WEBVIEW_MESSAGES);
@@ -174,9 +247,17 @@ describe('buildPanelModel', () => {
 describe('isWebviewMessage', () => {
   it.each([
     [{ type: 'ready' }, true],
-    [{ type: 'refresh' }, true],
-    [{ type: 'guide', provider: 'codex' }, true],
-    [{ type: 'guide', provider: 'other' }, false],
+    [{ type: 'refresh' }, false],
+    [{ type: 'openSettings' }, true],
+    [{ type: 'action', provider: 'codex', action: 'install' }, true],
+    [{ type: 'action', provider: 'codex', action: 'refresh' }, true],
+    [{ type: 'action', action: 'refresh' }, false],
+    [{ type: 'action', provider: 'claude', action: 'executablePath' }, true],
+    [{ type: 'action', provider: 'claude', action: 'diagnostics' }, true],
+    [{ type: 'action', provider: 'other', action: 'install' }, false],
+    [{ type: 'action', provider: 'codex', action: 'https://example.com' }, false],
+    [{ type: 'action', provider: 'codex' }, false],
+    [{ type: 'guide', provider: 'codex' }, false],
     [{ type: 'run', command: 'x' }, false],
     [null, false],
     ['refresh', false],

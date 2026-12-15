@@ -195,3 +195,54 @@ body.vscode-high-contrast-light .notice {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 2px;
 }
+
+.notice-command {
+  display: block;
+  margin-top: 4px;
+  padding: 2px 6px;
+  width: fit-content;
+  max-width: 100%;
+  font-family: var(--vscode-editor-font-family);
+  background: var(--vscode-textCodeBlock-background, transparent);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
+
+.welcome {
+  margin-bottom: 12px;
+}
+
+.welcome-title {
+  margin: 0 0 4px;
+  font-size: 1em;
+  font-weight: 600;
+}
+
+.welcome-message {
+  margin: 0;
+}
+
+.welcome-button {
+  margin-top: 8px;
+  padding: 4px 12px;
+  border: 1px solid var(--vscode-button-border, transparent);
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+
+.welcome-button:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+
+.welcome-button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}

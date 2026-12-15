@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   mergeRateLimitsUpdate,
   parseAccount,
+  parseCodexVersion,
   parseRateLimits,
   toSnapshot,
   type CodexLimits,
@@ -300,5 +301,29 @@ describe('mergeRateLimitsUpdate', () => {
     ['an unreadable limitId', { rateLimits: rateLimitSnapshot('a b') }],
   ])('keeps the previous limits for %s', (_name, params) => {
     expect(mergeRateLimitsUpdate(previous, params)).toBe(previous);
+  });
+});
+
+describe('parseCodexVersion', () => {
+  it('reads the version of the Codex CLI from the user agent of initialize', () => {
+    expect(parseCodexVersion(result('initialize.response.json'))).toBe('0.172.0');
+  });
+
+  it.each([
+    ['codex_cli_rs/1.2.3', '1.2.3'],
+    ['codex_vscode/0.99.0-alpha.4 (Mac OS 15.1; arm64)', '0.99.0-alpha.4'],
+    ['codex/1.2', null],
+    ['codex 1.2.3', null],
+    ['/1.2.3', null],
+    ['codex/1.2.3; email=user@example.com', null],
+    ['', null],
+  ])('reads %j as %j', (userAgent, expected) => {
+    expect(parseCodexVersion({ userAgent })).toBe(expected);
+  });
+
+  it('is null without a user agent', () => {
+    expect(parseCodexVersion(null)).toBeNull();
+    expect(parseCodexVersion({ userAgent: 3 })).toBeNull();
+    expect(parseCodexVersion({})).toBeNull();
   });
 });

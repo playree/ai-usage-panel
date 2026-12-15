@@ -6,6 +6,7 @@ import {
   type NoticeModel,
   type PanelModel,
   type WebviewMessage,
+  type WelcomeModel,
   type WindowModel,
 } from '../view/protocol';
 
@@ -127,15 +128,36 @@ function renderNotice(card: CardModel, notice: NoticeModel): HTMLElement {
   const label = element('div', 'notice-label');
   label.append(warningIcon(), element('span', undefined, notice.label));
   box.append(label, element('div', 'notice-message', notice.message));
+  if (notice.command !== null) box.append(element('code', 'notice-command', notice.command));
   if (notice.detail !== '') box.append(element('div', 'notice-detail', notice.detail));
-  const action = element('button', 'link-button', notice.actionLabel);
-  action.type = 'button';
-  action.dataset.focusKey = `${card.provider}:${notice.action}`;
-  action.addEventListener('click', () => {
-    post(notice.action === 'refresh' ? { type: 'refresh' } : { type: 'guide', provider: card.provider });
-  });
-  box.append(action);
+  const actions = element('div', 'notice-actions');
+  for (const { action, label } of notice.actions) {
+    const button = element('button', 'link-button', label);
+    button.type = 'button';
+    button.dataset.focusKey = `${card.provider}:${notice.kind}:${action}`;
+    button.addEventListener('click', () => {
+      post({ type: 'action', provider: card.provider, action });
+    });
+    actions.append(button);
+  }
+  box.append(actions);
   return box;
+}
+
+function renderWelcome(welcome: WelcomeModel): HTMLElement {
+  const section = element('section', `welcome welcome-${welcome.kind}`);
+  section.setAttribute('aria-labelledby', 'welcome-title');
+  const title = element('h2', 'welcome-title', welcome.title);
+  title.id = 'welcome-title';
+  section.append(title, element('p', 'welcome-message', welcome.message));
+  if (welcome.settingsLabel !== null) {
+    const button = element('button', 'welcome-button', welcome.settingsLabel);
+    button.type = 'button';
+    button.dataset.focusKey = 'welcome:settings';
+    button.addEventListener('click', () => post({ type: 'openSettings' }));
+    section.append(button);
+  }
+  return section;
 }
 
 function renderCard(card: CardModel, staleAfterMs: number): HTMLElement {
@@ -178,7 +200,8 @@ function render(): void {
   updaters = [];
   formatDateTime = dateTimeFormatter(model.language);
   const staleAfterMs = model.staleAfterMs;
-  root.replaceChildren(...model.cards.map((card) => renderCard(card, staleAfterMs)));
+  const welcome = model.welcome === null ? [] : [renderWelcome(model.welcome)];
+  root.replaceChildren(...welcome, ...model.cards.map((card) => renderCard(card, staleAfterMs)));
   tick();
   if (focusKey !== undefined) {
     for (const node of root.querySelectorAll<HTMLElement>('[data-focus-key]')) {

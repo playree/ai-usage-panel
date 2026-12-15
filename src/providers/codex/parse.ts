@@ -177,3 +177,14 @@ export function toSnapshot(limits: CodexLimits, observedAtMs: number): UsageSnap
     sourceUpdatedAtMs: null,
   };
 }
+
+/**
+ * The version of the Codex CLI from the `initialize` response: the version after the first `/` of `userAgent`, such as
+ * 0.172.0 of `ai-usage-panel/0.172.0 (Ubuntu 24.4.0; x86_64) …`. Only the version is kept, never the rest of the user
+ * agent or `codexHome`. Null when it cannot be read.
+ */
+export function parseCodexVersion(result: unknown): string | null {
+  if (!isRecord(result) || typeof result.userAgent !== 'string') return null;
+  const match = /^[^\s/]+\/(\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.]{1,40})?)(?=[\s(]|$)/.exec(result.userAgent);
+  return match?.[1] ?? null;
+}

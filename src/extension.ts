@@ -1,22 +1,36 @@
 import { constants as fsConstants } from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import * as vscode from 'vscode';
-import type { ProviderState } from './model';
+import type { Provider, ProviderState } from './model';
 import { ClaudeProvider } from './providers/claude/provider';
 import { ClaudeRunGuard } from './providers/claude/runGuard';
 import { CodexProvider } from './providers/codex/provider';
 import { findExecutable } from './providers/executable';
 import { defaultCacheDirectory, UsageCache } from './services/cache';
 import { RefreshScheduler, refreshIntervalMs } from './services/scheduler';
-import { UsageManager } from './services/usageManager';
+import { UsageManager, type RunObserver } from './services/usageManager';
 import { stateKey, summarizeState } from './summary';
+import { staleAfterMs } from './time';
 import { PANEL_VIEW_ID, UsagePanelProvider } from './view/panelProvider';
+import type { NoticeAction } from './view/protocol';
 import { StatusBarController } from './view/statusBarController';
 
 const SECTION = 'aiUsagePanel';
 const CODEX_EXECUTABLE_PATH = 'codex.executablePath';
 const CLAUDE_EXECUTABLE_PATH = 'claude.executablePath';
 const REFRESH_INTERVAL_SECONDS = 'refreshIntervalSeconds';
+const STALE_AFTER_MINUTES = 'staleAfterMinutes';
+const ENABLED_SETTINGS: Readonly<Record<Provider, string>> = { claude: 'claude.enabled', codex: 'codex.enabled' };
+const EXECUTABLE_PATH_SETTINGS: Readonly<Record<Provider, string>> = {
+  claude: CLAUDE_EXECUTABLE_PATH,
+  codex: CODEX_EXECUTABLE_PATH,
+};
+/** The installation guides opened by the button of a card whose CLI was not found. */
+const INSTALL_GUIDES: Readonly<Record<Provider, string>> = {
+  claude: 'https://code.claude.com/docs/en/setup',
+  codex: 'https://learn.chatgpt.com/docs/codex/cli',
+};
+const PROVIDER_NAMES: Readonly<Record<Provider, string>> = { claude: 'Claude', codex: 'Codex' };
 /** Stop saved by the first implementation before unverified runs were recorded on disk. */
 const LEGACY_CLAUDE_HALT = 'claude.autoRefreshStopped';
 const REFRESHING_CONTEXT = 'aiUsagePanel.refreshing';
@@ -70,6 +84,15 @@ function stateLogger(log: vscode.LogOutputChannel, name: string): (state: Provid
   };
 }
 
+/** Logs the start and the end of each read, without the values (they are logged by stateLogger when they change). */
+function runLogger(log: vscode.LogOutputChannel): RunObserver {
+  return {
+    started: (provider, trigger) => log.info(`${PROVIDER_NAMES[provider]}: refresh started (${trigger})`),
+    finished: (provider, trigger, outcome, durationMs) =>
+      log.info(`${PROVIDER_NAMES[provider]}: refresh finished (${trigger}, ${outcome}, ${(durationMs / 1000).toFixed(1)} s)`),
+  };
+}
+
 /** Activated after VS Code has started (`onStartupFinished`): the usage is shown without opening anything. */
 export function activate(context: vscode.ExtensionContext): void {
   const log = vscode.window.createOutputChannel('AI Usage Panel', { log: true });
@@ -110,9 +133,14 @@ export function activate(context: vscode.ExtensionContext): void {
     claude.onDidChangeState(stateLogger(log, 'Claude')),
   );
 
-  const manager = new UsageManager({ claude, codex }, () =>
-    Promise.all([codexScheduler.refresh('manual'), claudeScheduler.refresh('manual')]),
+  const manager = new UsageManager(
+    { claude, codex },
+    () => Promise.all([codexScheduler.refresh('manual'), claudeScheduler.refresh('manual')]),
+    runLogger(log),
   );
+  const configuration = (): vscode.WorkspaceConfiguration => vscode.workspace.getConfiguration(SECTION);
+  const isEnabled = (provider: Provider): boolean => configuration().get<boolean>(ENABLED_SETTINGS[provider], true) !== false;
+  const staleAfter = (): number => staleAfterMs(configuration().get(STALE_AFTER_MINUTES));
   const interval = (): number =>
     refreshIntervalMs(vscode.workspace.getConfiguration(SECTION).get(REFRESH_INTERVAL_SECONDS));
   const codexScheduler = new RefreshScheduler(manager.track('codex', () => codex.refreshOutcome()), interval());
@@ -134,12 +162,61 @@ export function activate(context: vscode.ExtensionContext): void {
   stopProviders = stop;
   context.subscriptions.push({ dispose: () => void stop() });
 
-  const restartCodex = (): void => {
-    void codex.restart().then(() => codexScheduler.refreshAgain());
+  const providers = {
+    claude: { provider: claude, scheduler: claudeScheduler },
+    codex: { provider: codex, scheduler: codexScheduler },
+  } as const;
+  /** Stops a read that is running and reads again (a paused scheduler does not read). */
+  const restart = (name: Provider): void => {
+    const { provider, scheduler } = providers[name];
+    void provider.restart().then(() => scheduler.refreshAgain());
   };
-  const restartClaude = (): void => {
-    void claude.restart().then(() => claudeScheduler.refreshAgain());
+  /** Reads the cached values, then refreshes at once and at the interval, unless the provider was turned off meanwhile. */
+  const start = (name: Provider): Promise<void> => {
+    const { provider, scheduler } = providers[name];
+    return provider
+      .loadCached()
+      .catch(() => undefined)
+      .then(() => {
+        if (!manager.view.enabled[name]) return;
+        return scheduler.isPaused ? scheduler.resume() : scheduler.refresh();
+      });
   };
+  /** Applies `aiUsagePanel.<provider>.enabled` and prevents further CLI launches when turned off. */
+  const applyEnabled = (name: Provider): void => {
+    const enabled = isEnabled(name);
+    if (enabled === manager.view.enabled[name]) return;
+    manager.setEnabled(name, enabled);
+    log.info(`${PROVIDER_NAMES[name]}: ${enabled ? 'turned on' : 'turned off'}`);
+    if (enabled) {
+      void start(name);
+      return;
+    }
+    providers[name].scheduler.pause();
+    if (name === 'codex') {
+      void codex.restart();
+    } else {
+      claude.cancelPendingLaunches();
+    }
+  };
+  const runNoticeAction = (name: Provider, action: NoticeAction): void => {
+    switch (action) {
+      case 'refresh':
+        void providers[name].scheduler.refresh('manual');
+        break;
+      case 'install':
+        void vscode.env.openExternal(vscode.Uri.parse(INSTALL_GUIDES[name]));
+        break;
+      case 'executablePath':
+        void vscode.commands.executeCommand('workbench.action.openSettings', `${SECTION}.${EXECUTABLE_PATH_SETTINGS[name]}`);
+        break;
+      case 'diagnostics':
+        log.show(true);
+        break;
+    }
+  };
+  const openSettings = (): Thenable<unknown> =>
+    vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension.id}`);
 
   let refreshing = false;
   const setRefreshingContext = (): void => {
@@ -150,13 +227,13 @@ export function activate(context: vscode.ExtensionContext): void {
   const refreshAll = (): Promise<void> => manager.refreshAll();
   context.subscriptions.push(
     manager.onDidChange(setRefreshingContext),
-    new StatusBarController(manager, SECTION, 'aiUsagePanel.openPanel'),
+    new StatusBarController(manager, SECTION, 'aiUsagePanel.openPanel', staleAfter),
     vscode.window.registerWebviewViewProvider(
       PANEL_VIEW_ID,
       new UsagePanelProvider(context.extensionUri, manager, {
-        refresh: () => void refreshAll(),
-        // AIUP-8 replaces this with the setup guide of the provider.
-        showGuide: () => log.show(true),
+        runNoticeAction,
+        openSettings: () => void openSettings(),
+        staleAfterMs: staleAfter,
       }),
     ),
     vscode.commands.registerCommand('aiUsagePanel.refresh', refreshAll),
@@ -165,31 +242,34 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('aiUsagePanel.openPanel', () =>
       vscode.commands.executeCommand(`${PANEL_VIEW_ID}.focus`),
     ),
-    vscode.commands.registerCommand('aiUsagePanel.openSettings', () =>
-      vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension.id}`),
-    ),
+    vscode.commands.registerCommand('aiUsagePanel.openSettings', openSettings),
+    vscode.commands.registerCommand('aiUsagePanel.openDiagnostics', () => log.show()),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
-      restartCodex();
-      restartClaude();
+      restart('codex');
+      restart('claude');
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration(`${SECTION}.${REFRESH_INTERVAL_SECONDS}`)) {
         codexScheduler.setIntervalMs(interval());
         claudeScheduler.setIntervalMs(interval());
       }
-      if (event.affectsConfiguration(`${SECTION}.${CODEX_EXECUTABLE_PATH}`)) restartCodex();
-      if (event.affectsConfiguration(`${SECTION}.${CLAUDE_EXECUTABLE_PATH}`)) restartClaude();
+      if (event.affectsConfiguration(`${SECTION}.${STALE_AFTER_MINUTES}`)) manager.redraw();
+      for (const name of ['codex', 'claude'] as const) {
+        if (event.affectsConfiguration(`${SECTION}.${ENABLED_SETTINGS[name]}`)) applyEnabled(name);
+        if (event.affectsConfiguration(`${SECTION}.${EXECUTABLE_PATH_SETTINGS[name]}`)) restart(name);
+      }
     }),
   );
 
-  void codex
-    .loadCached()
-    .catch(() => undefined)
-    .then(() => codexScheduler.refresh());
-  void claude
-    .loadCached()
-    .catch(() => undefined)
-    .then(() => claudeScheduler.refresh());
+  for (const name of ['codex', 'claude'] as const) {
+    if (isEnabled(name)) {
+      void start(name);
+    } else {
+      log.info(`${PROVIDER_NAMES[name]}: turned off`);
+      manager.setEnabled(name, false);
+      providers[name].scheduler.pause();
+    }
+  }
 }
 
 /** Waits for the child processes to exit, so that none is left after the extension stops or the window reloads. */

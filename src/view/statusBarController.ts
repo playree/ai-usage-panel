@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { PROVIDERS } from '../model';
 import type { UsageManager } from '../services/usageManager';
 import { nextTextChangeMs, statusBarText, statusBarTooltip } from './statusBar';
 
@@ -18,7 +19,8 @@ export function dateTimeFormatter(language: string): (ms: number) => string {
 
 /**
  * The status bar item. It is updated when a state changes, when a window is reset or the values become stale, and at
- * least every minute (for the times in the tooltip). It is shown only while `aiUsagePanel.statusBar.enabled` is on.
+ * least every minute (for the times in the tooltip). It is shown only while `aiUsagePanel.statusBar.enabled` is on and
+ * at least one provider is turned on; a provider that is off is left out.
  */
 export class StatusBarController implements vscode.Disposable {
   private readonly item: vscode.StatusBarItem;
@@ -30,6 +32,8 @@ export class StatusBarController implements vscode.Disposable {
     private readonly manager: UsageManager,
     private readonly section: string,
     openPanelCommand: string,
+    /** `aiUsagePanel.staleAfterMinutes` in milliseconds. The caller redraws the views when it changes. */
+    private readonly staleAfterMs: () => number,
   ) {
     this.item = vscode.window.createStatusBarItem('aiUsagePanel.status', vscode.StatusBarAlignment.Right, 100);
     this.item.name = 'AI Usage Panel';
@@ -56,7 +60,6 @@ export class StatusBarController implements vscode.Disposable {
   private applyEnabled(): void {
     if (this.enabled) {
       this.update();
-      this.item.show();
     } else {
       this.stopTimer();
       this.item.hide();
@@ -71,15 +74,24 @@ export class StatusBarController implements vscode.Disposable {
   private update(): void {
     if (!this.enabled) return;
     const view = this.manager.view;
+    const providers = PROVIDERS.filter((provider) => view.enabled[provider]);
+    this.stopTimer();
+    if (providers.length === 0) {
+      this.item.hide();
+      return;
+    }
     const now = Date.now();
-    const text = statusBarText(view, now);
+    const staleAfterMs = this.staleAfterMs();
+    const text = statusBarText(view, now, staleAfterMs, providers);
     this.item.text = text;
     this.item.accessibilityInformation = { label: `AI Usage Panel ${text}` };
-    const tooltip = new vscode.MarkdownString(statusBarTooltip(view, now, vscode.l10n.t, this.formatDateTime));
+    const tooltip = new vscode.MarkdownString(
+      statusBarTooltip(view, now, vscode.l10n.t, this.formatDateTime, staleAfterMs, providers),
+    );
     tooltip.supportThemeIcons = true;
     this.item.tooltip = tooltip;
-    this.stopTimer();
-    const next = nextTextChangeMs(view, now);
+    this.item.show();
+    const next = nextTextChangeMs(view, now, staleAfterMs, providers);
     this.timer = setTimeout(() => this.update(), Math.max(0, Math.min(MINUTE_MS, next === null ? MINUTE_MS : next - now)));
   }
 }
