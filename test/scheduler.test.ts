@@ -339,9 +339,9 @@ describe('RefreshScheduler', () => {
     const s = new RefreshScheduler(run, 5 * MINUTE);
     const running = s.refresh('manual');
     s.pause();
+    const resumed = s.resume();
     finish('interrupted');
     await running;
-    const resumed = s.resume();
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
     finish('halt');
     await resumed;

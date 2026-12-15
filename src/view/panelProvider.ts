@@ -8,7 +8,6 @@ import { buildPanelModel } from './viewModel';
 export const PANEL_VIEW_ID = 'aiUsagePanel.panel';
 
 export type PanelActions = {
-  refresh: () => void;
   /** A button of a notice of the provider's card. */
   runNoticeAction: (provider: Provider, action: NoticeAction) => void;
   openSettings: () => void;
@@ -51,9 +50,6 @@ export class UsagePanelProvider implements vscode.WebviewViewProvider {
         switch (message.type) {
           case 'ready':
             post();
-            break;
-          case 'refresh':
-            this.actions.refresh();
             break;
           case 'action':
             this.actions.runNoticeAction(message.provider, message.action);

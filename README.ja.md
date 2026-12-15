@@ -36,7 +36,7 @@ Claude や ChatGPT のデスクトップアプリのログインは使いませ�
 
 | 設定 | 既定値 | 説明 |
 | --- | --- | --- |
-| `aiUsagePanel.claude.enabled` | `true` | Claude Code の利用枠を読み取って表示します。オフのときは `claude` を実行せず、パネルとステータスバーに Claude を表示しません。 |
+| `aiUsagePanel.claude.enabled` | `true` | Claude Code の利用枠を読み取って表示します。オフにすると `claude` の新規起動を止め、パネルとステータスバーから Claude を隠します。実行中の利用枠の確認は完了まで続けます。 |
 | `aiUsagePanel.claude.executablePath` | （空） | Claude Code CLI の絶対パス。空のときは PATH から `claude` を探します（Claude Code 拡張に同梱の `claude` は使いません）。ユーザー設定の値だけを使い、ワークスペースの設定の値は無視します。 |
 | `aiUsagePanel.codex.enabled` | `true` | Codex の利用枠を読み取って表示します。オフのときは `codex` を起動せず、パネルとステータスバーに Codex を表示しません。 |
 | `aiUsagePanel.codex.executablePath` | （空） | Codex CLI の絶対パス。空のときは PATH から `codex` を探します。ユーザー設定の値だけを使い、ワークスペースの設定の値は無視します。 |
@@ -46,9 +46,9 @@ Claude や ChatGPT のデスクトップアプリのログインは使いませ�
 
 ## コマンド
 
-- **AI Usage Panel: 利用状況を更新**（`aiUsagePanel.refresh`）: 利用枠を今すぐ読み取ります。Claude のコマンドが CLI の中で処理されたと確認できたら、自動更新も再開します。更新中にもう一度実行しても、重ねて取得せず、実行中の更新の終わりを待ちます。
+- **AI Usage Panel: 利用状況を更新**（`aiUsagePanel.refresh`）: 有効なプロバイダをすべて更新します。カード内の更新ボタンは、そのカードのプロバイダだけを更新します。Claude のコマンドが CLI の中で処理されたと確認できたら、自動更新も再開します。更新中にもう一度実行した場合は、実行中の更新の終わりを待ちます。
 - **AI Usage Panel: パネルを開く**（`aiUsagePanel.openPanel`）: パネルを開きます。
-- **AI Usage Panel: 診断ログを開く**（`aiUsagePanel.openDiagnostics`）: 出力パネルのログ（「AI Usage Panel」チャネル）を開きます。読み取りの開始と終了・結果・エラー・各 CLI のバージョンと実行パスを記録します。プロンプト・会話・作業ディレクトリ・メールアドレス・アカウント ID・セッション ID・トークン・CLI の生の出力は記録しません。
+- **AI Usage Panel: 診断ログを開く**（`aiUsagePanel.openDiagnostics`）: 出力パネルの「AI Usage Panel」チャネルを開きます。読み取りの開始と終了・結果・エラー・各 CLI のバージョン・実行ファイルの探索元（ユーザー設定または PATH）・伏せ字にした実行パスを記録します。プロンプト・会話・作業ディレクトリ・メールアドレス・アカウント ID・セッション ID・トークン・CLI の生の出力は記録しません。
 
 ## ライセンス
 

@@ -36,7 +36,7 @@ Changes take effect without restarting VS Code.
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `aiUsagePanel.claude.enabled` | `true` | Read and show the usage limits of Claude Code. When off, `claude` is not run and Claude is left out of the panel and the status bar. |
+| `aiUsagePanel.claude.enabled` | `true` | Read and show the usage limits of Claude Code. Turning it off prevents new `claude` processes and hides Claude from the panel and status bar. A usage check already running can finish. |
 | `aiUsagePanel.claude.executablePath` | (empty) | The absolute path of the Claude Code CLI. Leave empty to find `claude` on PATH (the copy inside the Claude Code extension is not used). Only the user settings are read: a value in workspace settings is ignored. |
 | `aiUsagePanel.codex.enabled` | `true` | Read and show the usage limits of Codex. When off, `codex` is not started and Codex is left out of the panel and the status bar. |
 | `aiUsagePanel.codex.executablePath` | (empty) | The absolute path of the Codex CLI. Leave empty to find `codex` on PATH. Only the user settings are read: a value in workspace settings is ignored. |
@@ -46,9 +46,9 @@ Changes take effect without restarting VS Code.
 
 ## Commands
 
-- **AI Usage Panel: Refresh Usage** (`aiUsagePanel.refresh`): reads the usage limits now. It also resumes automatic Claude refreshes once it verifies that the command ran locally. While a refresh runs, running it again waits for that one instead of starting another.
+- **AI Usage Panel: Refresh Usage** (`aiUsagePanel.refresh`): refreshes all enabled providers. The refresh button in a card refreshes that provider only. A verified Claude refresh resumes its automatic refreshes. While a refresh runs, running it again waits for that one instead of starting another.
 - **AI Usage Panel: Open Panel** (`aiUsagePanel.openPanel`): opens the panel.
-- **AI Usage Panel: Open Diagnostics** (`aiUsagePanel.openDiagnostics`): opens the log in the Output panel (the "AI Usage Panel" channel): when each read starts and ends, its result, errors, and the version and path of each CLI. The log never has prompts, conversations, working directories, e-mail addresses, account or session IDs, tokens or the raw output of the CLIs.
+- **AI Usage Panel: Open Diagnostics** (`aiUsagePanel.openDiagnostics`): opens the "AI Usage Panel" channel in the Output panel. It records when each read starts and ends, its result, errors, and each CLI's version, executable source (user setting or PATH), and redacted path. The log never has prompts, conversations, working directories, e-mail addresses, account or session IDs, tokens or the raw output of the CLIs.
 
 ## License
 

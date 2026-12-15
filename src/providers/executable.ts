@@ -32,6 +32,14 @@ export type ExecutableResult =
   | { kind: 'notFound'; source: 'setting' | 'path'; ignoredSetting: boolean }
   | { kind: 'unsupportedShim'; source: 'setting' | 'path'; ignoredSetting: boolean };
 
+/** Keeps only the standard binary name. Any directory or custom filename can contain private information. */
+export function executablePathForLog(file: string, command: 'claude' | 'codex'): string {
+  const name = path.basename(file).toLowerCase();
+  if (name === command) return `<redacted>/${command}`;
+  if (name === `${command}.exe`) return `<redacted>/${command}.exe`;
+  return '<redacted>';
+}
+
 const WINDOWS_SHIM_EXTENSIONS = ['.cmd', '.bat', '.ps1'];
 
 export async function findExecutable(lookup: ExecutableLookup): Promise<ExecutableResult> {

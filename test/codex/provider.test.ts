@@ -131,12 +131,23 @@ describe('CodexProvider', () => {
     expect(isAlive(h.children[0].pid)).toBe(true);
 
     expect(h.logs.some((line) => /wrote 2 lines to stderr \(1 errors, 1 warnings\)/.test(line))).toBe(true);
-    // The version and the path of the CLI, once for the process, without the rest of the user agent.
+    // The version and redacted path of the CLI, once for the process.
     expect(h.logs.filter((line) => line.includes('app-server started'))).toEqual([
-      `Codex: app-server started (Codex CLI 0.172.0 at ${CODEX_PATH}, from PATH)`,
+      'Codex: app-server started (Codex CLI 0.172.0 at <redacted>/codex, from PATH)',
     ]);
     expect(h.logs.join('\n')).not.toMatch(/Ubuntu|codexHome|<codex-home>/);
     expectNoSecrets(h);
+  });
+
+  it('redacts directory names and a custom executable name from the configured path', async () => {
+    const path = join(workDirectory, 'private@example.invalid', 'private-account-id');
+    const h = createHarness({ executable: { ...FOUND, path, source: 'setting' } });
+    expect((await h.provider.refresh()).status).toBe('ok');
+    expect(h.spawns[0]?.command).toBe(path);
+    expect(h.logs.filter((line) => line.includes('app-server started'))).toEqual([
+      'Codex: app-server started (Codex CLI 0.172.0 at <redacted>, from aiUsagePanel.codex.executablePath)',
+    ]);
+    expect(h.logs.join('\n')).not.toMatch(/private@example\.invalid|private-account-id/);
   });
 
   it('leaves no process after dispose', async () => {

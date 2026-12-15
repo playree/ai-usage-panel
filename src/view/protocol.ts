@@ -11,7 +11,7 @@ export type NoticeKind = 'stopped' | 'notConfigured' | 'unauthenticated' | 'unsu
 /**
  * What a button of a notice does. The webview sends only these names: the extension host does the rest (the URL to
  * open and the setting to show are its own), so the webview cannot make it open or run anything else.
- * - `refresh`: refresh now (the automatic refresh of Claude resumes after a manual one).
+ * - `refresh`: refresh this provider now (a verified Claude refresh resumes its automatic refresh).
  * - `install`: open the installation guide of the provider's CLI in the browser.
  * - `executablePath`: open the setting `aiUsagePanel.<provider>.executablePath`.
  * - `diagnostics`: open the output channel.
@@ -79,7 +79,6 @@ export type HostMessage = { type: 'update'; model: PanelModel };
 
 export type WebviewMessage =
   | { type: 'ready' }
-  | { type: 'refresh' }
   | { type: 'action'; provider: Provider; action: NoticeAction }
   | { type: 'openSettings' };
 
@@ -92,7 +91,6 @@ export function isWebviewMessage(value: unknown): value is WebviewMessage {
   if (value === null || typeof value !== 'object' || !('type' in value)) return false;
   switch (value.type) {
     case 'ready':
-    case 'refresh':
     case 'openSettings':
       return true;
     case 'action':

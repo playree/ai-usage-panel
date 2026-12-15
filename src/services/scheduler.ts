@@ -53,6 +53,8 @@ export class RefreshScheduler {
   private manualPending = false;
   /** Set by pause() (the provider is turned off): nothing runs and nothing is scheduled until resume(). */
   private paused = false;
+  /** Keeps an interrupted manual refresh from being replayed even if resume() comes before it finishes. */
+  private pausedDuringRun = false;
   private disposed = false;
 
   constructor(
@@ -87,6 +89,7 @@ export class RefreshScheduler {
     this.clearTimer();
     const runTrigger: RefreshTrigger = this.manualPending ? 'manual' : 'auto';
     this.manualPending = false;
+    this.pausedDuringRun = false;
     this.running = this.runOnce(runTrigger).finally(() => {
       this.running = null;
       if (!this.disposed && !this.paused) this.schedule(this.halted ? this.intervalMs : nextDelayMs(this.intervalMs, this.failures));
@@ -120,6 +123,7 @@ export class RefreshScheduler {
   pause(): void {
     if (this.disposed) return;
     this.paused = true;
+    this.pausedDuringRun = true;
     this.manualPending = false;
     this.clearTimer();
   }
@@ -159,7 +163,7 @@ export class RefreshScheduler {
     else if (outcome !== 'interrupted') this.halted = false;
     // A read (even an automatic one) answers a manual refresh asked for while it ran; an interrupted manual one runs again.
     if (outcome === 'success' || outcome === 'failure') this.manualPending = false;
-    else if (outcome === 'interrupted' && trigger === 'manual' && !this.paused) this.manualPending = true;
+    else if (outcome === 'interrupted' && trigger === 'manual' && !this.pausedDuringRun) this.manualPending = true;
   }
 
   private schedule(delayMs: number): void {

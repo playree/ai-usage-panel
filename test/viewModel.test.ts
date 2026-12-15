@@ -247,9 +247,11 @@ describe('buildPanelModel', () => {
 describe('isWebviewMessage', () => {
   it.each([
     [{ type: 'ready' }, true],
-    [{ type: 'refresh' }, true],
+    [{ type: 'refresh' }, false],
     [{ type: 'openSettings' }, true],
     [{ type: 'action', provider: 'codex', action: 'install' }, true],
+    [{ type: 'action', provider: 'codex', action: 'refresh' }, true],
+    [{ type: 'action', action: 'refresh' }, false],
     [{ type: 'action', provider: 'claude', action: 'executablePath' }, true],
     [{ type: 'action', provider: 'claude', action: 'diagnostics' }, true],
     [{ type: 'action', provider: 'other', action: 'install' }, false],

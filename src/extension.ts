@@ -182,26 +182,27 @@ export function activate(context: vscode.ExtensionContext): void {
         return scheduler.isPaused ? scheduler.resume() : scheduler.refresh();
       });
   };
-  /** Applies `aiUsagePanel.<provider>.enabled`: a provider that is off reads nothing and runs no process. */
+  /** Applies `aiUsagePanel.<provider>.enabled` and prevents further CLI launches when turned off. */
   const applyEnabled = (name: Provider): void => {
     const enabled = isEnabled(name);
     if (enabled === manager.view.enabled[name]) return;
     manager.setEnabled(name, enabled);
-    const { provider, scheduler } = providers[name];
     log.info(`${PROVIDER_NAMES[name]}: ${enabled ? 'turned on' : 'turned off'}`);
     if (enabled) {
       void start(name);
       return;
     }
-    scheduler.pause();
-    // The app-server of Codex keeps running between reads: stop it. A read of Claude that is running is left to end,
-    // so that a /usage cut short does not stop its automatic refresh for when it is turned on again.
-    if (name === 'codex') void provider.restart();
+    providers[name].scheduler.pause();
+    if (name === 'codex') {
+      void codex.restart();
+    } else {
+      claude.cancelPendingLaunches();
+    }
   };
   const runNoticeAction = (name: Provider, action: NoticeAction): void => {
     switch (action) {
       case 'refresh':
-        void refreshAll();
+        void providers[name].scheduler.refresh('manual');
         break;
       case 'install':
         void vscode.env.openExternal(vscode.Uri.parse(INSTALL_GUIDES[name]));
@@ -230,7 +231,6 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.registerWebviewViewProvider(
       PANEL_VIEW_ID,
       new UsagePanelProvider(context.extensionUri, manager, {
-        refresh: () => void refreshAll(),
         runNoticeAction,
         openSettings: () => void openSettings(),
         staleAfterMs: staleAfter,

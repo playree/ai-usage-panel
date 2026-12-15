@@ -1,7 +1,8 @@
-import { spawn } from 'node:child_process';
+import { ChildProcess, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderState, UsageSnapshot } from '../../src/model';
 import type { ExecutableResult } from '../../src/providers/executable';
@@ -133,17 +134,86 @@ function expectNoSecrets(h: Harness): void {
   expect(text).not.toContain(root);
 }
 
+function mockChild() {
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  const stdio: ClaudeChild['stdio'] = [null, stdout, stderr, undefined, undefined];
+  return Object.assign(new ChildProcess(), { stdin: null, stdout, stderr, stdio });
+}
+
 describe('ClaudeProvider', () => {
-  it('logs the version and the path of the CLI when they change', async () => {
-    const h = createHarness();
+  it('logs the CLI version and redacted path once across repeated reads', async () => {
+    const executable = { ...FOUND, path: join(root, 'private@example.invalid', 'claude') };
+    const h = createHarness({ executable });
     expect((await h.provider.refresh()).status).toBe('ok');
     expect((await h.provider.refresh()).status).toBe('ok');
-    const line = `Claude: Claude Code CLI 2.1.346 at ${CLAUDE_PATH} (from PATH)`;
+    const line = 'Claude: Claude Code CLI 2.1.346 at <redacted>/claude (from PATH)';
     expect(h.logs.filter((entry) => entry.includes('Claude Code CLI 2.1'))).toEqual([line]);
     await h.provider.restart();
     await h.provider.refresh();
     expect(h.logs.filter((entry) => entry === line)).toHaveLength(2);
+    expect(h.logs.join('\n')).not.toContain('private@example.invalid');
     expectNoSecrets(h);
+  });
+
+  it('does not launch /usage when the provider is turned off during the version check', async () => {
+    const version = mockChild();
+    const start = vi.fn(() => version);
+    const h = createHarness({ spawn: start });
+    const run = h.provider.refreshOutcome('auto');
+    await waitFor(() => start.mock.calls.length === 1);
+
+    h.provider.cancelPendingLaunches();
+    version.stdout.write('2.1.346 (Claude Code)\n');
+    version.emit('close', 0, null);
+
+    expect(await run).toBe('interrupted');
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(await h.guard.isPending()).toBe(false);
+  });
+
+  it('clears a new pending marker when turned off before /usage can start', async () => {
+    let allowLaunch: () => void = () => undefined;
+    const beforeLaunch = new Promise<void>((resolve) => { allowLaunch = resolve; });
+    const h = createHarness({
+      overrideGuard: {
+        markPending: async () => {
+          await h.guard.markPending();
+          await beforeLaunch;
+        },
+      },
+    });
+    const run = h.provider.refreshOutcome('auto');
+    try {
+      await vi.waitFor(async () => expect(await h.guard.isPending()).toBe(true));
+      h.provider.cancelPendingLaunches();
+    } finally {
+      allowLaunch();
+    }
+
+    expect(await run).toBe('interrupted');
+    expect(h.spawns.map(({ args }) => args)).toEqual([['--version']]);
+    expect(await h.guard.isPending()).toBe(false);
+  });
+
+  it('verifies an active /usage and skips the authentication subprocess when turned off', async () => {
+    const version = mockChild();
+    const usage = mockChild();
+    const start = vi.fn((_command: string, args: string[]) => args[0] === '--version' ? version : usage);
+    const h = createHarness({ spawn: start });
+    const run = h.provider.refreshOutcome('auto');
+    await waitFor(() => start.mock.calls.length === 1);
+    version.stdout.write('2.1.346 (Claude Code)\n');
+    version.emit('close', 0, null);
+    await waitFor(() => start.mock.calls.length === 2);
+
+    h.provider.cancelPendingLaunches();
+    usage.stdout.write('{"type":"result","local_command":"usage","num_turns":0,"total_cost_usd":0}\n');
+    usage.emit('close', 0, null);
+
+    expect(await run).toBe('interrupted');
+    expect(start.mock.calls.map(([, args]) => args)).toEqual([['--version'], [...USAGE_ARGS]]);
+    expect(await h.guard.isPending()).toBe(false);
   });
 
   it('reads the 5-hour and weekly limits with /usage and saves them', async () => {

@@ -3,7 +3,7 @@ import type { Readable } from 'node:stream';
 import type { ProviderIssue, ProviderState, UsageSnapshot } from '../../model';
 import { errorCode } from '../../services/fileLock';
 import type { RefreshOutcome, RefreshTrigger } from '../../services/scheduler';
-import type { ExecutableResult } from '../executable';
+import { executablePathForLog, type ExecutableResult } from '../executable';
 import { prepareWorkDirectory, type WorkDirectory } from '../workDirectory';
 import { RunGuardBusyError, type ClaudeRunGuard } from './runGuard';
 import {
@@ -140,6 +140,8 @@ export class ClaudeProvider {
   private loggedCli = '';
   /** Increased by restart(), so that a refresh that started before it does not report its result. */
   private generation = 0;
+  /** Increased when the provider is turned off, so that the current refresh cannot start another process. */
+  private launchGeneration = 0;
   private disposed = false;
   private readonly spawn: SpawnClaude;
   private readonly now: () => number;
@@ -205,6 +207,11 @@ export class ClaudeProvider {
     return this.stopProcesses();
   }
 
+  /** Prevents any further spawns by the current refresh. An active /usage can finish and be verified. */
+  cancelPendingLaunches(): void {
+    this.launchGeneration++;
+  }
+
   /** Stops a running read and drops the listeners. Resolves when the processes have exited (or were killed). */
   async dispose(): Promise<void> {
     this.disposed = true;
@@ -226,7 +233,9 @@ export class ClaudeProvider {
   private async read(trigger: RefreshTrigger, onReading?: () => void): Promise<ProviderState | null> {
     const attemptAtMs = this.now();
     const generation = this.generation;
+    const launchGeneration = this.launchGeneration;
     const overtaken = (): boolean => generation !== this.generation || this.disposed;
+    const cannotLaunch = (): boolean => overtaken() || launchGeneration !== this.launchGeneration;
     const guard = this.options.runGuard;
     let stopped = this.state.autoRefreshStopped === true;
     let usageStarted = false;
@@ -241,24 +250,24 @@ export class ClaudeProvider {
       const read = await guard.withLock(async () => {
         const wasStopped = await guard.isPending();
         stopped = wasStopped;
-        if (overtaken()) throw new InterruptedError();
+        if (cannotLaunch()) throw new InterruptedError();
         if (trigger === 'auto' && stopped) return null;
         onReading?.();
         const found = await this.findExecutable();
         const executable = found.path;
-        if (overtaken()) throw new InterruptedError();
+        if (cannotLaunch()) throw new InterruptedError();
         const directory = await prepareWorkDirectory(this.options.globalStorage, this.options.workspaceFolders());
         if (directory === null) {
           throw new SetupError('notConfigured', 'no working directory outside the workspace', 'noWorkDirectory');
         }
         workDirectory = directory;
-        if (overtaken()) throw new InterruptedError();
+        if (cannotLaunch()) throw new InterruptedError();
         await this.verifyVersion(found, directory.path);
-        if (overtaken()) throw new InterruptedError();
+        if (cannotLaunch()) throw new InterruptedError();
 
         await guard.markPending();
         stopped = true;
-        if (overtaken()) {
+        if (cannotLaunch()) {
           if (!wasStopped) await guard.clearPending();
           stopped = wasStopped;
           throw new InterruptedError();
@@ -277,7 +286,7 @@ export class ClaudeProvider {
           stopped = false;
         }
         return { usage, stream, unverified, exit, executable, directory };
-      }, { maxWaitMs: this.lockWaitMs, waitForEachHolder: true, cancelled: overtaken });
+      }, { maxWaitMs: this.lockWaitMs, waitForEachHolder: true, cancelled: cannotLaunch });
       if (read === null) {
         this.warnOnce('Claude: the automatic refresh is stopped until you refresh manually');
         return settle(this.state);
@@ -299,6 +308,7 @@ export class ClaudeProvider {
       if (overtaken()) return null;
       if (stream.result?.is_error === true) return failed(`/usage reported an error (${exit})`, 'claudeCommandError');
       if (stream.usageReport === undefined) {
+        if (cannotLaunch()) return null;
         const auth = await this.run(executable, ['--safe-mode', 'auth', 'status'], directory.path, this.versionTimeoutMs);
         if (overtaken()) return null;
         if (auth.spawnErrorCode !== null || auth.signal !== null || auth.timedOut || auth.overflowed) {
@@ -318,7 +328,7 @@ export class ClaudeProvider {
       this.loggedWarnings.clear();
       return settle({ status: windows.length === 0 ? 'unknown' : 'ok', snapshot, lastAttemptAtMs: attemptAtMs });
     } catch (error) {
-      if (error instanceof InterruptedError || overtaken()) {
+      if (error instanceof InterruptedError || cannotLaunch()) {
         if (usageStarted && stopped) {
           return failed('could not verify /usage before the refresh was interrupted', 'claudeVerification');
         }
@@ -346,8 +356,8 @@ export class ClaudeProvider {
       ? parseClaudeVersion(version.stdout)
       : null;
     if (parsed === null) throw new RefreshError('could not read the version of the Claude Code CLI', 'claudeVersionRead');
-    // Logged when it changes, not at every refresh. The path is the one of the setting or PATH, not a working directory.
-    const cli = `Claude: Claude Code CLI ${parsed.join('.')} at ${executable.path} (${executable.source === 'setting' ? 'from aiUsagePanel.claude.executablePath' : 'from PATH'})`;
+    const source = executable.source === 'setting' ? 'from aiUsagePanel.claude.executablePath' : 'from PATH';
+    const cli = `Claude: Claude Code CLI ${parsed.join('.')} at ${executablePathForLog(executable.path, 'claude')} (${source})`;
     if (cli !== this.loggedCli) {
       this.loggedCli = cli;
       this.options.log.info(cli);

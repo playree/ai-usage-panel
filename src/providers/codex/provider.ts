@@ -1,7 +1,7 @@
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from 'node:child_process';
 import type { ProviderIssue, ProviderState, UsageSnapshot } from '../../model';
 import type { RefreshOutcome } from '../../services/scheduler';
-import type { ExecutableResult } from '../executable';
+import { executablePathForLog, type ExecutableResult } from '../executable';
 import { mergeRateLimitsUpdate, parseAccount, parseCodexVersion, parseRateLimits, toSnapshot, type CodexLimits } from './parse';
 import { JsonRpcClient, RpcRequestError, type RpcNotification } from './rpc';
 import { prepareWorkDirectory, type WorkDirectory } from '../workDirectory';
@@ -358,10 +358,10 @@ export class CodexProvider {
       );
       session.client.notify('initialized');
       if (this.session === session) {
-        // The path is the one of the setting or PATH, not the working directory of the process.
         const source = executable.source === 'setting' ? 'from aiUsagePanel.codex.executablePath' : 'from PATH';
+        const pathForLog = executablePathForLog(executable.path, 'codex');
         this.options.log.info(
-          `Codex: app-server started (Codex CLI ${parseCodexVersion(initialized) ?? 'version unknown'} at ${executable.path}, ${source})`,
+          `Codex: app-server started (Codex CLI ${parseCodexVersion(initialized) ?? 'version unknown'} at ${pathForLog}, ${source})`,
         );
       }
     })();

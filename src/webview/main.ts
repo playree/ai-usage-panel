@@ -136,7 +136,7 @@ function renderNotice(card: CardModel, notice: NoticeModel): HTMLElement {
     button.type = 'button';
     button.dataset.focusKey = `${card.provider}:${notice.kind}:${action}`;
     button.addEventListener('click', () => {
-      post(action === 'refresh' ? { type: 'refresh' } : { type: 'action', provider: card.provider, action });
+      post({ type: 'action', provider: card.provider, action });
     });
     actions.append(button);
   }
