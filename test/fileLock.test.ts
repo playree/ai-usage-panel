@@ -25,52 +25,58 @@ const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 /** A fresh legacy lock with this process's PID. */
 const holder = (): string => `${process.pid}-${randomUUID()}`;
 
-/** Holds the lock with a series of holders, each for holdMs, then releases it. */
-async function holdInTurn(holders: number, holdMs: number): Promise<void> {
+/**
+ * Takes the lock, then holds it with a series of holders, each for holdMs, and releases it. Resolves once the lock is
+ * taken, so that a waiter started afterwards finds it held; `released` resolves when it is released.
+ */
+async function holdInTurn(holders: number, holdMs: number): Promise<{ released: Promise<void> }> {
   let current = holder();
   await fs.mkdir(join(lock, current), { recursive: true });
-  for (let i = 1; i < holders; i++) {
+  const release = async (): Promise<void> => {
+    for (let i = 1; i < holders; i++) {
+      await delay(holdMs);
+      const next = holder();
+      await fs.rename(join(lock, current), join(lock, next));
+      current = next;
+    }
     await delay(holdMs);
-    const next = holder();
-    await fs.rename(join(lock, current), join(lock, next));
-    current = next;
-  }
-  await delay(holdMs);
-  await fs.rmdir(join(lock, current));
-  try {
-    await fs.rmdir(lock);
-  } catch (error) {
-    // The waiter can remove or replace the empty lock as soon as the owner directory is gone.
-    const code = errorCode(error);
-    if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') throw error;
-  }
+    await fs.rmdir(join(lock, current));
+    try {
+      await fs.rmdir(lock);
+    } catch (error) {
+      // The waiter can remove or replace the empty lock as soon as the owner directory is gone.
+      const code = errorCode(error);
+      if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') throw error;
+    }
+  };
+  return { released: release() };
 }
 
 describe('FileLock', () => {
   it('gives up after maxWaitMs while one holder keeps the lock', async () => {
-    const held = holdInTurn(1, 600);
+    const { released } = await holdInTurn(1, 600);
     await expect(new FileLock(fs).run(target, async () => 'ran', { maxWaitMs: 200 }))
       .rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/) });
-    await held;
+    await released;
   });
 
   it('waits for each holder in turn with waitForEachHolder', async () => {
-    const held = holdInTurn(4, 150);
+    const { released } = await holdInTurn(4, 150);
     expect(await new FileLock(fs).run(target, async () => 'ran', { maxWaitMs: 300, waitForEachHolder: true })).toBe('ran');
-    await held;
+    await released;
   });
 
   it('does not wait longer than maxWaitMs in all without waitForEachHolder', async () => {
-    const held = holdInTurn(4, 150);
+    const { released } = await holdInTurn(4, 150);
     await expect(new FileLock(fs).run(target, async () => 'ran', { maxWaitMs: 300 })).rejects.toThrow();
-    await held;
+    await released;
   });
 
   it('gives up after maxWaitMs for one holder with waitForEachHolder', async () => {
-    const held = holdInTurn(2, 600);
+    const { released } = await holdInTurn(2, 600);
     await expect(new FileLock(fs).run(target, async () => 'ran', { maxWaitMs: 200, waitForEachHolder: true }))
       .rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/) });
-    await held;
+    await released;
   });
 
   describe('a lock not updated for more than 10 minutes', () => {
@@ -188,7 +194,7 @@ describe('FileLock', () => {
   it('dates its own lock from when it was taken, not from when the wait began', async () => {
     let heartbeatAtMs = 0;
     const startedAt = Date.now();
-    const held = holdInTurn(1, 1500);
+    const { released } = await holdInTurn(1, 1500);
     await new FileLock(fs).run(
       target,
       async () => {
@@ -197,7 +203,7 @@ describe('FileLock', () => {
       },
       { maxWaitMs: 5000 },
     );
-    await held;
+    await released;
     expect(heartbeatAtMs).toBeGreaterThanOrEqual(startedAt + 1400);
   });
 
@@ -246,14 +252,14 @@ describe('FileLock', () => {
   });
 
   it('stops waiting when cancelled, without taking the lock', async () => {
-    const held = holdInTurn(1, 400);
+    const { released } = await holdInTurn(1, 400);
     let cancelled = false;
     setTimeout(() => (cancelled = true), 100);
     let ran = false;
     await expect(new FileLock(fs).run(target, async () => (ran = true), { maxWaitMs: 10_000, cancelled: () => cancelled }))
       .rejects.toBeInstanceOf(LockWaitCancelledError);
     expect(ran).toBe(false);
-    await held;
+    await released;
     expect(await fs.readdir(dir)).toEqual([]);
   });
 });
