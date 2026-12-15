@@ -78,8 +78,17 @@ function parseLimit(value: unknown, bucketId?: string | null): CodexLimit | null
 }
 
 /**
+ * `rateLimits` of a multi-bucket response as the main limit, only when it names the `codex` limit: one that names no
+ * limit could be any of the buckets.
+ */
+function mainOfRateLimits(value: unknown): CodexLimit | null {
+  return isRecord(value) && value.limitId === MAIN_LIMIT_ID ? parseLimit(value, MAIN_LIMIT_ID) : null;
+}
+
+/**
  * In a multi-bucket response, only the `codex` bucket is the main limit. Older single-bucket responses use
- * `rateLimits`. Returns null when the result cannot be read.
+ * `rateLimits`, which is also read for the main limit when the buckets have no `codex` one and it names the `codex`
+ * limit. Returns null when the result cannot be read.
  */
 export function parseRateLimits(result: unknown): CodexLimits | null {
   if (!isRecord(result)) return null;
@@ -91,8 +100,8 @@ export function parseRateLimits(result: unknown): CodexLimits | null {
   const limits = Object.entries(byLimitId)
     .map(([key, value]) => parseLimit(value, toBucketId(key)))
     .filter((limit) => limit !== null);
-  if (limits.length === 0) return null;
-  const main = limits.find((limit) => limit.id === MAIN_LIMIT_ID) ?? null;
+  const main = limits.find((limit) => limit.id === MAIN_LIMIT_ID) ?? mainOfRateLimits(result.rateLimits);
+  if (main === null && limits.length === 0) return null;
   const others: CodexLimit[] = [];
   for (const limit of limits) {
     if (limit.id !== main?.id && !others.some((other) => other.id === limit.id)) others.push(limit);

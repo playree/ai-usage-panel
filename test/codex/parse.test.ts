@@ -179,6 +179,29 @@ describe('parseRateLimits and toSnapshot', () => {
     }
   });
 
+  it('reads rateLimits for the main limits when the buckets have no codex one', () => {
+    const spark = rateLimitSnapshot('codex_spark', { limitName: 'Spark', primary: window(40, 300, 1797230155) });
+    const limits = parseRateLimits({
+      rateLimits: rateLimitSnapshot('codex', { primary: window(7, 300, 1797230155) }),
+      rateLimitsByLimitId: { codex_spark: spark },
+    });
+    expect(limits?.main).toMatchObject({ id: 'codex', primary: { usedPercent: 7 } });
+    expect(limits?.others.map(({ id }) => id)).toEqual(['codex_spark']);
+
+    // Also when the buckets are empty or cannot be read.
+    for (const rateLimitsByLimitId of [{}, { 'not a valid id': spark }]) {
+      const fallback = parseRateLimits({ rateLimits: rateLimitSnapshot('codex'), rateLimitsByLimitId });
+      expect(fallback).toMatchObject({ main: { id: 'codex', primary: { usedPercent: 2 } }, others: [] });
+    }
+  });
+
+  it('does not take a rateLimits that names no limit for the main limits of a multi-bucket response', () => {
+    const spark = rateLimitSnapshot('codex_spark', { limitName: 'Spark', primary: window(40, 300, 1797230155) });
+    const limits = parseRateLimits({ rateLimits: rateLimitSnapshot(null), rateLimitsByLimitId: { codex_spark: spark } });
+    expect(limits?.main).toBeNull();
+    expect(limits?.others.map(({ id }) => id)).toEqual(['codex_spark']);
+  });
+
   it('keeps the main limit unknown when the multi-bucket response contains only another bucket', () => {
     const spark = rateLimitSnapshot('codex_spark', { limitName: 'Spark' });
     const limits = parseRateLimits({ rateLimits: spark, rateLimitsByLimitId: { codex_spark: spark } });
@@ -215,7 +238,7 @@ describe('parseRateLimits and toSnapshot', () => {
   it.each([
     ['undefined', undefined],
     ['no limits', { rateLimits: null, rateLimitsByLimitId: null }],
-    ['empty multi-bucket response', { rateLimits: rateLimitSnapshot('codex'), rateLimitsByLimitId: {} }],
+    ['empty multi-bucket response whose rateLimits names no limit', { rateLimits: rateLimitSnapshot(null), rateLimitsByLimitId: {} }],
     ['not an object', []],
   ])('is null for %s', (_name, value) => {
     expect(parseRateLimits(value)).toBeNull();

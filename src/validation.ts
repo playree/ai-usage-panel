@@ -1,5 +1,7 @@
 import {
+  FIVE_HOUR_MINUTES,
   PROVIDERS,
+  WEEKLY_MINUTES,
   WINDOW_KINDS,
   type Provider,
   type UsageBucket,
@@ -14,8 +16,6 @@ import {
  * here throws.
  */
 
-const FIVE_HOUR_MINUTES = 300;
-const WEEKLY_MINUTES = 10_080;
 /** The largest time a JavaScript Date can hold. */
 const MAX_EPOCH_MS = 8.64e15;
 const BUCKET_ID = /^[A-Za-z0-9._-]{1,64}$/;

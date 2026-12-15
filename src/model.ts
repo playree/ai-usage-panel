@@ -10,6 +10,13 @@ export type Provider = (typeof PROVIDERS)[number];
 export const WINDOW_KINDS = ['fiveHour', 'weekly', 'other'] as const;
 export type WindowKind = (typeof WINDOW_KINDS)[number];
 
+/** The lengths of the main windows, in minutes. */
+export const FIVE_HOUR_MINUTES = 300;
+export const WEEKLY_MINUTES = 10_080;
+
+/** The names of the providers, as shown and logged. */
+export const PROVIDER_TITLES: Readonly<Record<Provider, string>> = { claude: 'Claude', codex: 'Codex' };
+
 /**
  * A separate group of limits of a provider, such as a Codex limit other than the main `codex` limit. Its windows are
  * kept apart from the main ones and never added to them.

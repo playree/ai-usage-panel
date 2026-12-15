@@ -1,13 +1,21 @@
-import { describeWindow, formatDuration, formatRelative, isStale, remainingLevel, type Translate } from '../time';
 import {
+  dateTimeFormatter,
+  describeWindow,
   fillPlaceholders,
-  type CardModel,
-  type HostMessage,
-  type NoticeModel,
-  type PanelModel,
-  type WebviewMessage,
-  type WelcomeModel,
-  type WindowModel,
+  formatDuration,
+  formatRelative,
+  isStale,
+  remainingLevel,
+  type Translate,
+} from '../time';
+import type {
+  CardModel,
+  HostMessage,
+  NoticeModel,
+  PanelModel,
+  WebviewMessage,
+  WelcomeModel,
+  WindowModel,
 } from '../view/protocol';
 
 /*
@@ -56,42 +64,31 @@ function warningIcon(): SVGSVGElement {
   return svg;
 }
 
-function dateTimeFormatter(language: string): (ms: number) => string {
-  const options: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' };
-  let format: Intl.DateTimeFormat;
-  try {
-    format = new Intl.DateTimeFormat(language, options);
-  } catch {
-    format = new Intl.DateTimeFormat(undefined, options);
-  }
-  return (ms) => format.format(ms);
-}
-
 function post(message: WebviewMessage): void {
   vscode.postMessage(message);
 }
 
-function renderWindow(window: WindowModel): HTMLElement {
+function renderWindow(usage: WindowModel): HTMLElement {
   const row = element('div', 'window');
   const head = element('div', 'window-head');
-  const label = element('span', 'window-label', window.label);
+  const label = element('span', 'window-label', usage.label);
   const value = element('span', 'window-value');
   head.append(label, value);
 
   const bar = element('div', 'bar');
   bar.setAttribute('role', 'progressbar');
-  bar.setAttribute('aria-label', `${window.label} ${t('Remaining')}`);
+  bar.setAttribute('aria-label', `${usage.label} ${t('Remaining')}`);
   bar.setAttribute('aria-valuemin', '0');
   bar.setAttribute('aria-valuemax', '100');
   const fill = element('div', 'bar-fill');
   bar.append(fill);
 
   const reset = element('div', 'window-reset');
-  const resetDate = window.resetsAtMs === null ? null : formatDateTime(window.resetsAtMs);
+  const resetDate = usage.resetsAtMs === null ? null : formatDateTime(usage.resetsAtMs);
   row.append(head, bar, reset);
 
   updaters.push((nowMs) => {
-    const view = describeWindow(window, nowMs);
+    const view = describeWindow(usage, nowMs);
     const awaiting = view.status === 'awaitingRefresh';
     row.classList.toggle('awaiting', awaiting);
     row.classList.toggle('unknown', view.remainingPercent === null);
@@ -175,7 +172,7 @@ function renderCard(card: CardModel, staleAfterMs: number): HTMLElement {
   for (const notice of card.notices) section.append(renderNotice(card, notice));
 
   const windows = element('div', 'windows');
-  for (const window of card.windows) windows.append(renderWindow(window));
+  for (const usage of card.windows) windows.append(renderWindow(usage));
   section.append(windows);
 
   const footer = element('footer', 'card-footer');

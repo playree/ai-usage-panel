@@ -66,6 +66,7 @@ function createHarness(
     usageTimeoutMs?: number;
     versionTimeoutMs?: number;
     lockWaitMs?: number;
+    disposeGraceMs?: number;
   } = {},
 ): Harness {
   let mode = options.mode ?? 'ok';
@@ -112,6 +113,7 @@ function createHarness(
     killTimeoutMs: 200,
     maxOutputBytes: 128 * 1024,
     lockWaitMs: options.lockWaitMs,
+    disposeGraceMs: options.disposeGraceMs ?? 100,
   });
   provider.onDidChangeState((state) => states.push(state));
   const harness = { provider, children, outputs, spawns, writes, logs, states, guard, setMode: (next: string) => (mode = next) };
@@ -315,11 +317,11 @@ describe('ClaudeProvider', () => {
     const h = createHarness({ mode: 'hangAfterResult', usageTimeoutMs: 60_000 });
     const outcome = h.provider.refreshOutcome('auto');
     await waitFor(() => h.outputs[1]?.includes('"type":"result"') === true);
-    await h.provider.restart();
+    await h.provider.dispose();
     expect(await outcome).toBe('halt');
     expect(h.provider.currentState).toMatchObject({ error: expect.stringContaining('the process did not finish') });
     expect(await h.guard.isPending()).toBe(true);
-    expect(await h.provider.refreshOutcome('auto')).toBe('halt');
+    expect(await createHarness().provider.refreshOutcome('auto')).toBe('halt');
   });
 
   it('kills a process that ignores SIGTERM after the timeout', async () => {
@@ -394,7 +396,7 @@ describe('ClaudeProvider', () => {
     expect(await second.guard.isPending()).toBe(true);
 
     const secondOutcome = second.provider.refreshOutcome('auto');
-    await first.provider.restart();
+    await first.provider.dispose();
     expect(await firstOutcome).toBe('halt');
     expect(await secondOutcome).toBe('halt');
     expect(second.spawns).toEqual([]);
@@ -440,7 +442,7 @@ describe('ClaudeProvider', () => {
     expect(await disposed).toBe('interrupted');
     expect(Date.now() - start).toBeLessThan(1000);
     expect([...second.spawns, ...third.spawns]).toEqual([]);
-    await first.provider.restart();
+    await first.provider.dispose();
     expect(await firstOutcome).toBe('halt');
   });
 
@@ -570,8 +572,30 @@ describe('ClaudeProvider', () => {
     expect(h.spawns).toHaveLength(2);
   });
 
-  it('stops after an interrupted manual /usage and does not replay it on settings change', async () => {
-    const h = createHarness({ mode: 'ignoreSigterm', usageTimeoutMs: 60_000 });
+  it('lets a /usage started before a restart finish and be verified, then reads again', async () => {
+    const h = createHarness({ mode: 'slow' });
+    const scheduler = new RefreshScheduler((trigger) => h.provider.refreshOutcome(trigger), 300_000);
+    try {
+      const manual = scheduler.refresh('manual');
+      await waitFor(() => h.children.length === 2);
+      h.setMode('ok');
+      await h.provider.restart();
+      expect(isAlive(h.children[1].pid)).toBe(true);
+      await scheduler.refreshAgain();
+      await manual;
+      // The first /usage was verified but its values were dropped; the manual refresh ran again.
+      expect(h.spawns.map(({ args }) => args)).toEqual([['--version'], [...USAGE_ARGS], ['--version'], [...USAGE_ARGS]]);
+      expect(h.writes).toHaveLength(1);
+      expect(await h.guard.isPending()).toBe(false);
+      expect(scheduler.isHalted).toBe(false);
+      expect(h.states.some((state) => state.autoRefreshStopped === true)).toBe(false);
+    } finally {
+      scheduler.dispose();
+    }
+  }, 15_000);
+
+  it('stops after a /usage left running by a restart times out, and does not replay the manual refresh', async () => {
+    const h = createHarness({ mode: 'ignoreSigterm', usageTimeoutMs: 300 });
     const scheduler = new RefreshScheduler((trigger) => h.provider.refreshOutcome(trigger), 300_000);
     try {
       const manual = scheduler.refresh('manual');
@@ -588,6 +612,17 @@ describe('ClaudeProvider', () => {
     }
   });
 
+  it('stops a version check on restart', async () => {
+    const h = createHarness({ mode: 'hangVersion', versionTimeoutMs: 60_000 });
+    const outcome = h.provider.refreshOutcome('auto');
+    await waitFor(() => h.children.length === 1);
+    await h.provider.restart();
+    expect(isAlive(h.children[0].pid)).toBe(false);
+    expect(await outcome).toBe('interrupted');
+    expect(h.spawns.map(({ args }) => args)).toEqual([['--version']]);
+    expect(await h.guard.isPending()).toBe(false);
+  });
+
   it('drops a read overtaken by restart before /usage without stopping the automatic refresh', async () => {
     let release: () => void = () => undefined;
     const executable = new Promise<void>((resolve) => (release = resolve));
@@ -600,6 +635,16 @@ describe('ClaudeProvider', () => {
     expect(h.spawns).toEqual([]);
     expect(await h.guard.isPending()).toBe(false);
   });
+
+  it('lets a /usage that ends soon after dispose be verified', async () => {
+    const h = createHarness({ mode: 'slow', disposeGraceMs: 10_000 });
+    const outcome = h.provider.refreshOutcome('auto');
+    await waitFor(() => h.children.length === 2);
+    await h.provider.dispose();
+    expect(await outcome).toBe('interrupted');
+    expect(await h.guard.isPending()).toBe(false);
+    expect(h.writes).toEqual([]);
+  }, 15_000);
 
   it('leaves no process after dispose', async () => {
     const h = createHarness({ mode: 'hang', usageTimeoutMs: 60_000 });

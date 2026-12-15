@@ -3,7 +3,8 @@
 //   ok, unauthenticated, apiKey, expired (rate limits need a new sign-in), notify (sends account/rateLimits/updated),
 //   hang (never answers initialize), garbage (prints a line that is not JSON), crash (exits at start),
 //   ignoreSigterm (keeps running after SIGTERM and after stdin ends), badJsonIgnoreSigterm (garbage + ignoreSigterm),
-//   notifyBeforeRead (sends a notification before the second read response), notifyWhileSignedOut (notifies at startup).
+//   notifyBeforeRead (sends a notification before the second read response), notifyWhileSignedOut (notifies at startup),
+//   noWindows (the main limit has neither a primary nor a secondary window).
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
@@ -74,7 +75,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         return;
       }
       rateLimitsReads++;
-      const response = { ...fixture('rate-limits-read.chatgpt.json'), id: message.id };
+      const response =
+        mode === 'noWindows'
+          ? { id: message.id, result: { rateLimits: { limitId: 'codex', limitName: null, primary: null, secondary: null } } }
+          : { ...fixture('rate-limits-read.chatgpt.json'), id: message.id };
       if (mode === 'notifyBeforeRead' && rateLimitsReads === 2) {
         send(rateLimitsUpdate, response);
       } else if (mode === 'notify') {

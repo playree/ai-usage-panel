@@ -1,4 +1,4 @@
-import type { Provider } from '../model';
+import { PROVIDERS, type Provider } from '../model';
 
 /*
  * The messages between the extension host and the webview of the panel. The host sends the values and the translated
@@ -82,11 +82,6 @@ export type WebviewMessage =
   | { type: 'action'; provider: Provider; action: NoticeAction }
   | { type: 'openSettings' };
 
-/** Fills {0}-style placeholders, as vscode.l10n.t does. */
-export function fillPlaceholders(message: string, args: ReadonlyArray<string | number | boolean>): string {
-  return message.replace(/\{(\d+)\}/g, (match, index: string) => (args[Number(index)] ?? match).toString());
-}
-
 export function isWebviewMessage(value: unknown): value is WebviewMessage {
   if (value === null || typeof value !== 'object' || !('type' in value)) return false;
   switch (value.type) {
@@ -96,7 +91,7 @@ export function isWebviewMessage(value: unknown): value is WebviewMessage {
     case 'action':
       return (
         'provider' in value &&
-        (value.provider === 'claude' || value.provider === 'codex') &&
+        (PROVIDERS as readonly unknown[]).includes(value.provider) &&
         'action' in value &&
         (NOTICE_ACTIONS as readonly unknown[]).includes(value.action)
       );

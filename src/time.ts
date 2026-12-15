@@ -6,6 +6,23 @@ import type { UsageWindow } from './model';
  */
 export type Translate = (message: string, ...args: Array<string | number | boolean>) => string;
 
+/** Fills {0}-style placeholders, as vscode.l10n.t does. */
+export function fillPlaceholders(message: string, args: ReadonlyArray<string | number | boolean>): string {
+  return message.replace(/\{(\d+)\}/g, (match, index: string) => (args[Number(index)] ?? match).toString());
+}
+
+/** The local date and time of a reset, such as "Mon, 12/14, 15:30", in the given language (or the default one). */
+export function dateTimeFormatter(language: string): (ms: number) => string {
+  const options: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' };
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat(language, options);
+  } catch {
+    format = new Intl.DateTimeFormat(undefined, options);
+  }
+  return (ms) => format.format(ms);
+}
+
 /** The values of a window that its status depends on. */
 export type WindowValues = Pick<UsageWindow, 'usedPercent' | 'resetsAtMs'>;
 

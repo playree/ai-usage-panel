@@ -2,8 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Provider, ProviderState, UsageWindow } from '../../src/model';
 import type { UsageView } from '../../src/services/usageManager';
-import type { Translate } from '../../src/time';
-import { fillPlaceholders } from '../../src/view/protocol';
+import { fillPlaceholders, type Translate } from '../../src/time';
 
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;

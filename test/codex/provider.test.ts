@@ -243,6 +243,14 @@ describe('CodexProvider', () => {
     expect(h.logs.join('\n')).not.toContain(workDirectory);
   });
 
+  it('does not take an error of a running app-server for a start failure', async () => {
+    const h = createHarness();
+    expect((await h.provider.refresh()).status).toBe('ok');
+    h.children[0].emit('error', Object.assign(new Error('kill failed'), { code: 'EPERM' }));
+    expect((await h.provider.refresh()).status).toBe('ok');
+    expect(h.children).toHaveLength(1);
+  });
+
   it('reports an OS resource error as a start failure', async () => {
     const h = createHarness({
       spawn: () => {
@@ -338,6 +346,12 @@ describe('CodexProvider', () => {
     const h = createHarness({ workspaceFolders: [workDirectory, tmpdir()] });
     expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured', issue: 'noWorkDirectory' });
     expect(h.spawns).toEqual([]);
+  });
+
+  it('shows limits without windows as unknown without replacing the saved values', async () => {
+    const h = createHarness({ mode: 'noWindows' });
+    expect(await h.provider.refresh()).toMatchObject({ status: 'unknown', snapshot: { windows: [] } });
+    expect(h.writes).toEqual([]);
   });
 
   it('shows the cached snapshot until the first refresh', async () => {

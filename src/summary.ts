@@ -1,5 +1,5 @@
 import type { ProviderState, UsageWindow } from './model';
-import { describeWindow, formatDuration, type Translate } from './time';
+import { describeWindow, fillPlaceholders, formatDuration, type Translate } from './time';
 
 /*
  * A one-line English summary of a provider state for the output channel, such as
@@ -8,8 +8,7 @@ import { describeWindow, formatDuration, type Translate } from './time';
  */
 
 /** Fills {0}-style placeholders without translating: the log is in English. */
-export const untranslated: Translate = (message, ...args) =>
-  message.replace(/\{(\d+)\}/g, (match, index: string) => (args[Number(index)] ?? match).toString());
+const untranslated: Translate = (message, ...args) => fillPlaceholders(message, args);
 
 const KIND_LABELS = { fiveHour: '5-hour', weekly: 'weekly', other: 'other' } as const;
 

@@ -3,8 +3,9 @@ import * as fsPromises from 'node:fs/promises';
 import { homedir } from 'node:os';
 import * as path from 'node:path';
 import type { Provider, UsageSnapshot } from '../model';
+import { errorCode } from '../errors';
 import { parseJson, parseUsageSnapshot } from '../validation';
-import { errorCode, FileLock, type LockFs } from './fileLock';
+import { FileLock, type LockFs } from './fileLock';
 
 /*
  * The last snapshot of each provider, kept on disk so that it can be shown (as cached) at startup and shared by the

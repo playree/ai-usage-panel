@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises';
 import { join } from 'node:path';
-import { errorCode, FileLock, type LockWaitOptions } from '../../services/fileLock';
+import { errorCode } from '../../errors';
+import { FileLock, type LockWaitOptions } from '../../services/fileLock';
 
 /** Another window held the lock for longer than the wait. */
 export class RunGuardBusyError extends Error {}
