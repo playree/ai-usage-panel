@@ -30,7 +30,8 @@ const STALE_LOCK_MS = 10 * 60 * 1000;
 /**
  * How long such a lock must stay unchanged, measured by the monotonic clock of this process, before it is taken over.
  * After the machine sleeps, every lock looks old until its holder wakes up and updates it: this leaves the holder the
- * time to do so.
+ * time to do so. A holder that cannot update it, or whose process stays paused longer (for example in a debugger), can
+ * lose the lock while it still runs.
  */
 const STALE_CONFIRM_MS = 3 * 60 * 1000;
 
@@ -76,8 +77,11 @@ function lockOwnerExited(owner: string): boolean {
 }
 
 export class FileLock {
-  /** Locks that look stale: the time of their owner directory and when this process first saw it (monotonic). */
-  private readonly suspects = new Map<string, { mtimeMs: number; sinceMs: number }>();
+  /**
+   * For each lock, the owner that looks stale: its time and when this process first saw it so (monotonic). One entry
+   * per lock path, replaced when the owner or its time changes.
+   */
+  private readonly suspects = new Map<string, { ownerDirectory: string; mtimeMs: number; sinceMs: number }>();
 
   constructor(
     private readonly fs: LockFs,
@@ -167,12 +171,15 @@ export class FileLock {
     if (owners.length === 1) {
       const ownerDirectory = path.join(lock, owners[0]);
       const abandoned =
-        unreleasedOwners.has(ownerDirectory) || lockOwnerExited(owners[0]) || (await this.isStale(ownerDirectory, owners[0]));
+        unreleasedOwners.has(ownerDirectory) || lockOwnerExited(owners[0]) || (await this.isStale(lock, owners[0]));
       if (!abandoned) return owners[0];
+      this.suspects.delete(lock);
       await this.removeEmptyDirectory(ownerDirectory);
       unreleasedOwners.delete(ownerDirectory);
     } else if (owners.length !== 0) {
       return null;
+    } else {
+      this.suspects.delete(lock);
     }
     // Another writer can take the lock between these operations. rmdir only removes an empty directory.
     await this.removeEmptyDirectory(lock);
@@ -184,8 +191,9 @@ export class FileLock {
    * this process first saw it. An owner directory that is gone was just released; one that cannot be read otherwise
    * (on Windows, while it is being removed) is waited for.
    */
-  private async isStale(ownerDirectory: string, owner: string): Promise<boolean> {
+  private async isStale(lock: string, owner: string): Promise<boolean> {
     if (ownerPid(owner) === process.pid) return false;
+    const ownerDirectory = path.join(lock, owner);
     let mtimeMs: number;
     try {
       mtimeMs = (await this.fs.stat(ownerDirectory)).mtimeMs;
@@ -193,17 +201,15 @@ export class FileLock {
       return errorCode(error) === 'ENOENT';
     }
     if (Date.now() - mtimeMs <= STALE_LOCK_MS) {
-      this.suspects.delete(ownerDirectory);
+      this.suspects.delete(lock);
       return false;
     }
-    const suspect = this.suspects.get(ownerDirectory);
-    if (suspect === undefined || suspect.mtimeMs !== mtimeMs) {
-      this.suspects.set(ownerDirectory, { mtimeMs, sinceMs: this.monotonicNow() });
+    const suspect = this.suspects.get(lock);
+    if (suspect === undefined || suspect.ownerDirectory !== ownerDirectory || suspect.mtimeMs !== mtimeMs) {
+      this.suspects.set(lock, { ownerDirectory, mtimeMs, sinceMs: this.monotonicNow() });
       return false;
     }
-    if (this.monotonicNow() - suspect.sinceMs < STALE_CONFIRM_MS) return false;
-    this.suspects.delete(ownerDirectory);
-    return true;
+    return this.monotonicNow() - suspect.sinceMs >= STALE_CONFIRM_MS;
   }
 
   private async removeEmptyDirectory(directory: string): Promise<void> {
