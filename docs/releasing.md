@@ -1,0 +1,27 @@
+# リリース手順
+
+拡張機能は VS Code Marketplace（publisher `playree`）にだけ出す（Open VSX には出さない）。バージョンは package.json の `version`、GitHub Release のタグは `vX.Y.Z`。
+
+1. package.json の `version` を上げ、CHANGELOG.md の `Unreleased` をそのバージョン（`## X.Y.Z`）にして、PR で main に入れる。
+   - README の画像（`images/icon.png`・`images/screenshot.png`・`images/screenshot.ja.png`）は `pnpm screenshots` で作り直せる（表示を変えたとき）。Playwright の Chromium（`pnpm exec playwright-core install chromium`）か `$CHROME_PATH` の Chrome と、日本語のフォント（Noto Sans CJK JP）が要る。
+2. main から GitHub Release（タグ `vX.Y.Z`、タイトルも `vX.Y.Z`、ノートは CHANGELOG のそのバージョンの内容）を作る。
+3. タグを checkout した変更のない作業ツリーで .vsix を作る（Release と同じコミットにするため）。
+
+   ```sh
+   git fetch --tags
+   git worktree add --detach .work/release vX.Y.Z
+   cd .work/release
+   pnpm install --frozen-lockfile
+   pnpm package        # ai-usage-panel-X.Y.Z.vsix（vscode:prepublish で production ビルドも行う）
+   ```
+
+4. 公開の前に、作った .vsix をローカルにインストールして動作を確かめる（`code --install-extension ai-usage-panel-X.Y.Z.vsix` の後にウィンドウを再読み込み）。Claude Code をパネルで使っている状態でも、Claude と Codex の値がパネルとステータスバーに表示されることを見る。
+5. Marketplace の管理画面（https://marketplace.visualstudio.com/manage/publishers/playree ）から .vsix をアップロードして公開する。`vsce publish` と PAT は使わない。
+   - 公開後、Marketplace からインストールできることを確かめる。
+   - Marketplace が Trusted Publishing（`vsce publish --oidc`）に対応したら、Release を契機に CI から公開するように切り替える。
+6. 作業ツリーを片付ける（`git worktree remove .work/release`）。
+
+## 補足
+
+- 実行時の依存はなく（`src` は Node.js の組み込みモジュールと `vscode` だけを使う）、npm の依存はすべて `devDependencies` にある。npm のパッケージをバンドルするようになったら、そのライセンスを ThirdPartyNotices.txt にまとめ、`.vscodeignore` に追加して .vsix に含める。
+- .vsix に入るファイルは `.vscodeignore`（ホワイトリスト）で決まる。`npx @vscode/vsce ls --no-dependencies` で一覧を確かめられる。

@@ -2,6 +2,7 @@
 !dist/extension.js
 !dist/panel.js
 !dist/panel.css
+!images/icon.png
 !media/activitybar.svg
 !package.nls.json
 !package.nls.ja.json
