@@ -243,6 +243,14 @@ describe('CodexProvider', () => {
     expect(h.logs.join('\n')).not.toContain(workDirectory);
   });
 
+  it('does not take an error of a running app-server for a start failure', async () => {
+    const h = createHarness();
+    expect((await h.provider.refresh()).status).toBe('ok');
+    h.children[0].emit('error', Object.assign(new Error('kill failed'), { code: 'EPERM' }));
+    expect((await h.provider.refresh()).status).toBe('ok');
+    expect(h.children).toHaveLength(1);
+  });
+
   it('reports an OS resource error as a start failure', async () => {
     const h = createHarness({
       spawn: () => {

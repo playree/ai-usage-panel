@@ -291,6 +291,8 @@ export class CodexProvider extends ProviderBase {
       spawnErrorCode: null,
     };
     child.on('error', (error) => {
+      // An error after the start (such as a failed kill) is not a spawn failure: the client sees the exit.
+      if (child.pid !== undefined) return;
       session.spawnErrorCode ??= errorCode(error) ?? 'unknown';
       session.client.close('closed', `spawn failed (${session.spawnErrorCode})`);
     });

@@ -60,6 +60,11 @@ export type ClaudeProviderOptions = {
   versionTimeoutMs?: number;
   /** How long a stopped process may take to exit after SIGTERM before it is killed. */
   killTimeoutMs?: number;
+  /**
+   * How long dispose() lets a `/usage` that has started go on before it stops it: a run that ends in this time is
+   * verified, so that closing or reloading a window does not stop the automatic refresh.
+   */
+  disposeGraceMs?: number;
   /** The most stdout that is read; a process that writes more is stopped. */
   maxOutputBytes?: number;
   /**
@@ -81,6 +86,7 @@ export const USAGE_ARGS: readonly string[] = [
 const DEFAULT_USAGE_TIMEOUT_MS = 30_000;
 const DEFAULT_VERSION_TIMEOUT_MS = 10_000;
 const DEFAULT_KILL_TIMEOUT_MS = 3_000;
+const DEFAULT_DISPOSE_GRACE_MS = 2_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024;
 /** Time for the work under the lock besides the CLI processes (finding the CLI, the directory and the marker). */
 const LOCK_WAIT_MARGIN_MS = 10_000;
@@ -138,6 +144,7 @@ export class ClaudeProvider extends ProviderBase {
   private readonly usageTimeoutMs: number;
   private readonly versionTimeoutMs: number;
   private readonly killTimeoutMs: number;
+  private readonly disposeGraceMs: number;
   private readonly maxOutputBytes: number;
   /** How long a read waits for another window: as long as that window can hold the lock. */
   private readonly lockWaitMs: number;
@@ -149,6 +156,7 @@ export class ClaudeProvider extends ProviderBase {
     this.usageTimeoutMs = options.usageTimeoutMs ?? DEFAULT_USAGE_TIMEOUT_MS;
     this.versionTimeoutMs = options.versionTimeoutMs ?? DEFAULT_VERSION_TIMEOUT_MS;
     this.killTimeoutMs = options.killTimeoutMs ?? DEFAULT_KILL_TIMEOUT_MS;
+    this.disposeGraceMs = options.disposeGraceMs ?? DEFAULT_DISPOSE_GRACE_MS;
     this.maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
     // Under the lock, `--version` and `/usage` each run until their timeout, then SIGTERM, SIGKILL and giving up.
     this.lockWaitMs = options.lockWaitMs ?? this.versionTimeoutMs + this.usageTimeoutMs + 4 * this.killTimeoutMs + LOCK_WAIT_MARGIN_MS;
@@ -191,7 +199,10 @@ export class ClaudeProvider extends ProviderBase {
     this.launchGeneration++;
   }
 
-  /** Stops a running read and drops the listeners. Resolves when the processes have exited (or were killed). */
+  /**
+   * Stops a running read and drops the listeners. A `/usage` that has started may go on for a short time to be
+   * verified. Resolves when the processes have exited (or were killed).
+   */
   async dispose(): Promise<void> {
     this.markDisposed();
     await this.stopProcesses('all');
@@ -467,9 +478,28 @@ export class ClaudeProvider extends ProviderBase {
     return done;
   }
 
+  /**
+   * `restart`: stops the processes other than a `/usage`. `all`: stops them too, and a `/usage` once it has had
+   * disposeGraceMs to end.
+   */
   private async stopProcesses(scope: 'restart' | 'all'): Promise<void> {
-    const processes = [...this.running].filter((process) => scope === 'all' || process.stopOnRestart);
-    for (const process of processes) process.stop();
-    await Promise.all(processes.map((process) => process.done));
+    const processes = [...this.running];
+    const now = processes.filter((process) => process.stopOnRestart);
+    for (const process of now) process.stop();
+    if (scope === 'restart') {
+      await Promise.all(now.map((process) => process.done));
+      return;
+    }
+    const later = processes.filter((process) => !process.stopOnRestart);
+    await Promise.all([
+      ...now.map((process) => process.done),
+      ...later.map(async (process) => {
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([process.done, new Promise((resolve) => (timer = setTimeout(resolve, this.disposeGraceMs)))]);
+        clearTimeout(timer);
+        process.stop();
+        await process.done;
+      }),
+    ]);
   }
 }

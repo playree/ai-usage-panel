@@ -66,6 +66,7 @@ function createHarness(
     usageTimeoutMs?: number;
     versionTimeoutMs?: number;
     lockWaitMs?: number;
+    disposeGraceMs?: number;
   } = {},
 ): Harness {
   let mode = options.mode ?? 'ok';
@@ -112,6 +113,7 @@ function createHarness(
     killTimeoutMs: 200,
     maxOutputBytes: 128 * 1024,
     lockWaitMs: options.lockWaitMs,
+    disposeGraceMs: options.disposeGraceMs ?? 100,
   });
   provider.onDidChangeState((state) => states.push(state));
   const harness = { provider, children, outputs, spawns, writes, logs, states, guard, setMode: (next: string) => (mode = next) };
@@ -615,6 +617,16 @@ describe('ClaudeProvider', () => {
     expect(h.spawns).toEqual([]);
     expect(await h.guard.isPending()).toBe(false);
   });
+
+  it('lets a /usage that ends soon after dispose be verified', async () => {
+    const h = createHarness({ mode: 'slow', disposeGraceMs: 10_000 });
+    const outcome = h.provider.refreshOutcome('auto');
+    await waitFor(() => h.children.length === 2);
+    await h.provider.dispose();
+    expect(await outcome).toBe('interrupted');
+    expect(await h.guard.isPending()).toBe(false);
+    expect(h.writes).toEqual([]);
+  }, 15_000);
 
   it('leaves no process after dispose', async () => {
     const h = createHarness({ mode: 'hang', usageTimeoutMs: 60_000 });
