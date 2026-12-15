@@ -132,8 +132,9 @@ describe('CodexProvider', () => {
 
     expect(h.logs.some((line) => /wrote 2 lines to stderr \(1 errors, 1 warnings\)/.test(line))).toBe(true);
     // The version and redacted path of the CLI, once for the process.
-    expect(h.logs.filter((line) => line.includes('app-server started'))).toEqual([
-      'Codex: app-server started (Codex CLI 0.172.0 at <redacted>/codex, from PATH)',
+    expect(h.logs.filter((line) => /starting app-server|app-server started/.test(line))).toEqual([
+      'Codex: starting app-server (<redacted>/codex, from PATH)',
+      'Codex: app-server started (Codex CLI 0.172.0)',
     ]);
     expect(h.logs.join('\n')).not.toMatch(/Ubuntu|codexHome|<codex-home>/);
     expectNoSecrets(h);
@@ -144,8 +145,8 @@ describe('CodexProvider', () => {
     const h = createHarness({ executable: { ...FOUND, path, source: 'setting' } });
     expect((await h.provider.refresh()).status).toBe('ok');
     expect(h.spawns[0]?.command).toBe(path);
-    expect(h.logs.filter((line) => line.includes('app-server started'))).toEqual([
-      'Codex: app-server started (Codex CLI 0.172.0 at <redacted>, from aiUsagePanel.codex.executablePath)',
+    expect(h.logs.filter((line) => line.includes('starting app-server'))).toEqual([
+      'Codex: starting app-server (<redacted>, from aiUsagePanel.codex.executablePath)',
     ]);
     expect(h.logs.join('\n')).not.toMatch(/private@example\.invalid|private-account-id/);
   });
@@ -236,6 +237,9 @@ describe('CodexProvider', () => {
     });
     expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured', issue: 'cliStart' });
     expect(h.logs.join('\n')).toContain('ENOENT');
+    // The CLI that was tried is logged although it did not start.
+    expect(h.logs).toContain('Codex: starting app-server (<redacted>/codex, from PATH)');
+    expect(h.logs.some((line) => line.includes('app-server started'))).toBe(false);
     expect(h.logs.join('\n')).not.toContain(workDirectory);
   });
 

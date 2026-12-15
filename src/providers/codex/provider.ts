@@ -310,6 +310,10 @@ export class CodexProvider {
   }
 
   private startSession(executable: Extract<ExecutableResult, { kind: 'found' }>, workDirectory: WorkDirectory): Session {
+    // Logged before the start, so that a start that fails also tells which CLI was tried. The version is logged once
+    // app-server has answered initialize.
+    const source = executable.source === 'setting' ? 'from aiUsagePanel.codex.executablePath' : 'from PATH';
+    this.options.log.info(`Codex: starting app-server (${executablePathForLog(executable.path, 'codex')}, ${source})`);
     const child = this.spawn(executable.path, ['app-server'], {
       cwd: workDirectory.path,
       shell: false,
@@ -358,11 +362,7 @@ export class CodexProvider {
       );
       session.client.notify('initialized');
       if (this.session === session) {
-        const source = executable.source === 'setting' ? 'from aiUsagePanel.codex.executablePath' : 'from PATH';
-        const pathForLog = executablePathForLog(executable.path, 'codex');
-        this.options.log.info(
-          `Codex: app-server started (Codex CLI ${parseCodexVersion(initialized) ?? 'version unknown'} at ${pathForLog}, ${source})`,
-        );
+        this.options.log.info(`Codex: app-server started (Codex CLI ${parseCodexVersion(initialized) ?? 'version unknown'})`);
       }
     })();
     // The caller awaits ready; this only keeps a failure that nobody awaits from being reported as unhandled.
