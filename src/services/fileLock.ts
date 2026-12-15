@@ -7,6 +7,8 @@ export interface LockFs {
   readdir(path: string): Promise<string[]>;
   rename(oldPath: string, newPath: string): Promise<void>;
   rmdir(path: string): Promise<void>;
+  stat(path: string): Promise<{ mtimeMs: number }>;
+  utimes(path: string, atime: Date, mtime: Date): Promise<void>;
 }
 
 /**
@@ -17,6 +19,12 @@ const RETRYABLE_WINDOWS_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
 const LOCK_RETRY_DELAY_MS = 50;
 /** The default wait for another holder: about 3 seconds, enough for a cache write. */
 const LOCK_MAX_RETRIES = 60;
+/**
+ * A lock taken longer ago than this is abandoned even if a process with its holder's PID is running (the PID was
+ * reused after the holder ended without releasing it). No holder keeps a lock this long: a Claude usage run keeps it
+ * about a minute at most, a cache write a few milliseconds.
+ */
+const STALE_LOCK_MS = 10 * 60 * 1000;
 
 export type LockWaitOptions = {
   /** How long to wait for another holder before failing with its error (EEXIST or ENOTEMPTY). */
@@ -78,6 +86,9 @@ export class FileLock {
         try {
           await this.fs.rename(candidate, lock);
           ownedDirectory = lock;
+          // The owner directory was made before the wait: its time tells others when the lock was taken.
+          const now = new Date();
+          await this.fs.utimes(path.join(lock, owner), now, now).catch(() => undefined);
           break;
         } catch (error) {
           const code = errorCode(error);
@@ -128,7 +139,9 @@ export class FileLock {
     }
     if (owners.length === 1) {
       const ownerDirectory = path.join(lock, owners[0]);
-      if (!unreleasedOwners.has(ownerDirectory) && !lockOwnerExited(owners[0])) return owners[0];
+      const abandoned =
+        unreleasedOwners.has(ownerDirectory) || lockOwnerExited(owners[0]) || (await this.isStale(ownerDirectory));
+      if (!abandoned) return owners[0];
       await this.removeEmptyDirectory(ownerDirectory);
       unreleasedOwners.delete(ownerDirectory);
     } else if (owners.length !== 0) {
@@ -137,6 +150,16 @@ export class FileLock {
     // Another writer can take the lock between these operations. rmdir only removes an empty directory.
     await this.removeEmptyDirectory(lock);
     return null;
+  }
+
+  /** Whether the owner directory was taken more than STALE_LOCK_MS ago. One that is gone was just released. */
+  private async isStale(ownerDirectory: string): Promise<boolean> {
+    try {
+      return Date.now() - (await this.fs.stat(ownerDirectory)).mtimeMs > STALE_LOCK_MS;
+    } catch (error) {
+      if (errorCode(error) === 'ENOENT') return true;
+      throw error;
+    }
   }
 
   private async removeEmptyDirectory(directory: string): Promise<void> {

@@ -66,6 +66,38 @@ describe('FileLock', () => {
     await held;
   });
 
+  it('takes a lock whose holder is running but took it more than 10 minutes ago (a reused PID)', async () => {
+    const owner = join(lock, holder());
+    await fs.mkdir(owner, { recursive: true });
+    const old = new Date(Date.now() - 11 * 60 * 1000);
+    await fs.utimes(owner, old, old);
+    expect(await new FileLock(fs).run(target, async () => 'ran', { maxWaitMs: 200 })).toBe('ran');
+    expect(await fs.readdir(dir)).toEqual([]);
+  });
+
+  it('keeps waiting for a lock taken recently by a running holder', async () => {
+    await fs.mkdir(join(lock, holder()), { recursive: true });
+    await expect(new FileLock(fs).run(target, async () => 'ran', { maxWaitMs: 200 }))
+      .rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/) });
+  });
+
+  it('dates its own lock from when it was taken, not from when the wait began', async () => {
+    let mtimeMs = 0;
+    const startedAt = Date.now();
+    const held = holdInTurn(1, 1500);
+    await new FileLock(fs).run(
+      target,
+      async () => {
+        const [owner] = await fs.readdir(lock);
+        mtimeMs = (await fs.stat(join(lock, owner))).mtimeMs;
+      },
+      { maxWaitMs: 5000 },
+    );
+    await held;
+    // At least 1.5 seconds after the wait began, less up to a second of a coarse file system clock.
+    expect(mtimeMs).toBeGreaterThanOrEqual(startedAt + 400);
+  });
+
   it('stops waiting when cancelled, without taking the lock', async () => {
     const held = holdInTurn(1, 400);
     let cancelled = false;
