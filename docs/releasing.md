@@ -2,26 +2,37 @@
 
 拡張機能は VS Code Marketplace（publisher `playree`）にだけ出す（Open VSX には出さない）。バージョンは package.json の `version`、GitHub Release のタグは `vX.Y.Z`。
 
-1. package.json の `version` を上げ、CHANGELOG.md の `Unreleased` をそのバージョン（`## X.Y.Z`）にして、PR で main に入れる。main の `version` と CHANGELOG がすでに出すバージョンになっているとき（初回の 0.1.0 など）は、この手順は済んでいるので 2 から始める。
+1. package.json の `version` を上げ、CHANGELOG.md の `Unreleased` をそのバージョン（`## X.Y.Z`）にして、PR で main に入れる。
    - README の画像（`images/icon.png`・`images/screenshot.png`・`images/screenshot.ja.png`）は `pnpm screenshots` で作り直せる（表示を変えたとき）。Playwright の Chromium（`pnpm exec playwright-core install chromium`）か `$CHROME_PATH` の Chrome と、日本語のフォント（Noto Sans CJK JP）が要る。
-2. main から GitHub Release（タグ `vX.Y.Z`、タイトルも `vX.Y.Z`、ノートは CHANGELOG のそのバージョンの内容）を作る。
-3. タグを checkout した変更のない作業ツリーで .vsix を作る（Release と同じコミットにするため）。作業ツリーはリポジトリの外に置く（中に置くと、元の作業ツリーの `pnpm test` がそのテストも集めてしまう）。
+   - 表示や CLI の呼び出しに関わる変更を含むときは、Release を作る前に、main で `pnpm package` した .vsix をローカルにインストールして動作を確かめる（`code --install-extension ai-usage-panel-X.Y.Z.vsix` の後にウィンドウを再読み込み）。Claude Code をパネルで使っている状態でも、Claude と Codex の値がパネルとステータスバーに表示されることを見る。
+2. main から GitHub Release（タグ `vX.Y.Z`、タイトルも `vX.Y.Z`、ノートは CHANGELOG のそのバージョンの内容）を作る。[.github/workflows/release.yml](../.github/workflows/release.yml) が拡張機能を Marketplace に公開する。
+   - `validate-release` ジョブが、タグのコミットが main にありタグと `version` が一致することを確かめる。
+   - `vsix` ジョブがタグのコミットで `pnpm typecheck`・`pnpm test`・`pnpm package` を行って .vsix を作り、`marketplace-tool` ジョブが公開用の vsce を用意する。`marketplace-publish` ジョブはこの 2 つの成果物を受け取り、`id-token: write` だけで公開する（依存のコードを実行するジョブに OIDC トークンを要求させないため、checkout も依存のインストールもしない公開のジョブにだけこの権限を付ける）。
+   - Marketplace の Trusted Publishing（`vsce publish --oidc`）で公開するので、PAT は使わない。`marketplace-tool` は [.github/vsce/](../.github/vsce/package.json) の `package-lock.json` で依存まで固定した vsce を `npm ci --ignore-scripts` で入れる（`--oidc` は 4.1.0 以降。.vsix を作る vsce は devDependencies のもの）。公開用の vsce を上げるときは `.github/vsce` で `npm install --ignore-scripts @vscode/vsce@<バージョン> --save-exact` を実行してコミットする。
+   - GitHub Release がプレリリースに指定されている場合や、タグに SemVer のプレリリース接尾辞（`-rc.1` など）がある場合は公開を飛ばす。
+   - Marketplace への自動公開は、GitHub Release を初めて公開する際に実行する。公開済みの `vX.Y.Z` の Release をプレリリースから安定版に変更した場合は、下の「CI から公開できないとき」の手順で公開する。
+   - そのバージョンが Marketplace にすでにあれば公開を飛ばす（`--skip-duplicate`）。
+   - 失敗したジョブを成果物の保存期間（1 日）より後に再実行するときは、ワークフロー全体を再実行する。
+3. 公開後、Marketplace からインストールできること、Claude と Codex の値がパネルとステータスバーに表示されることを確かめる。
 
-   ```sh
-   git fetch --tags
-   git worktree add --detach ../ai-usage-panel-release vX.Y.Z
-   cd ../ai-usage-panel-release
-   pnpm install --frozen-lockfile
-   pnpm package        # ai-usage-panel-X.Y.Z.vsix（vscode:prepublish で production ビルドも行う）
-   ```
+## CI から公開できないとき
 
-4. 公開の前に、作った .vsix をローカルにインストールして動作を確かめる（`code --install-extension ai-usage-panel-X.Y.Z.vsix` の後にウィンドウを再読み込み）。Claude Code をパネルで使っている状態でも、Claude と Codex の値がパネルとステータスバーに表示されることを見る。
-5. Marketplace の管理画面（https://marketplace.visualstudio.com/manage/publishers/playree ）から .vsix をアップロードして公開する。`vsce publish` と PAT は使わない。
-   - 公開後、Marketplace からインストールできることを確かめる。
-6. 元のリポジトリに戻って作業ツリーを片付ける（`git worktree remove ../ai-usage-panel-release`）。
+タグを checkout した変更のない作業ツリーで .vsix を作り（Release と同じコミットにするため）、Marketplace の管理画面からアップロードする。作業ツリーはリポジトリの外に置く（中に置くと、元の作業ツリーの `pnpm test` がそのテストも集めてしまう）。
+
+```sh
+git fetch --tags
+git worktree add --detach ../ai-usage-panel-release vX.Y.Z
+cd ../ai-usage-panel-release
+pnpm install --frozen-lockfile
+pnpm package        # ai-usage-panel-X.Y.Z.vsix（vscode:prepublish で production ビルドも行う）
+```
+
+1. 作った .vsix をローカルにインストールして動作を確かめる（「リリース手順」の 1 と同じ）。
+2. Marketplace の管理画面（https://marketplace.visualstudio.com/manage/publishers/playree ）から .vsix をアップロードして公開する。
+3. 元のリポジトリに戻って作業ツリーを片付ける（`git worktree remove ../ai-usage-panel-release`）。
 
 ## 補足
 
-- Marketplace は GitHub Actions からの [Trusted Publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing) に対応している。自動公開へ切り替えるときは、publisher `playree` にこのリポジトリ用のポリシーを設定し、Release を契機に `vsce publish --oidc` を実行するワークフローを整備する。
+- Marketplace の Trusted Publishing は、管理画面のパブリッシャー `playree` の Trusted Publishing に登録する（リポジトリ `playree/ai-usage-panel`、ワークフロー `release.yml`）。ワークフローのファイル名を変えると公開できなくなるので、変えるなら登録も直す。
 - 実行時の依存はなく（`src` は Node.js の組み込みモジュールと `vscode` だけを使う）、npm の依存はすべて `devDependencies` にある。npm のパッケージをバンドルするようになったら、そのライセンスを ThirdPartyNotices.txt にまとめ、`.vscodeignore` に追加して .vsix に含める。
 - .vsix に入るファイルは `.vscodeignore`（ホワイトリスト）で決まる。`npx @vscode/vsce ls --no-dependencies` で一覧を確かめられる。

@@ -51,7 +51,7 @@ pnpm screenshots  # images/ のアイコン（icon.svg → icon.png）と README
 
 リリースの手順は [docs/releasing.md](docs/releasing.md) にある。
 
-CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）は main への push と PR で `typecheck`・`test`・`package` を実行し、.vsix を成果物としてアップロードする。
+CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）は main への push と PR で `typecheck`・`test`・`package` を実行し、.vsix を成果物としてアップロードする。GitHub Release（タグ `vX.Y.Z`）を公開すると [.github/workflows/release.yml](.github/workflows/release.yml) が Trusted Publishing（`vsce publish --oidc`）で Marketplace に公開する（公開用の vsce は `.github/vsce` の lockfile で固定する）。
 
 動作確認は VS Code の F5（`.vscode/launch.json` の "Run Extension"）。ビルド後に拡張開発ホストが起動する。ログは出力パネルの「AI Usage Panel」に出る。
 
