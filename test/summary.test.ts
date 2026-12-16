@@ -31,7 +31,7 @@ describe('summarizeState', () => {
         NOW,
       ),
     ).toBe(
-      'ok: 5-hour 2% used (resets in 2h 0m), weekly 45% used (resets in 2d 2h), 1440-minute unknown, Spark 5-hour reset, awaiting refresh',
+      'ok: 5-hour 2% used (resets in 2h 0m), weekly 44% used (resets in 2d 2h), 1440-minute unknown, Spark 5-hour reset, awaiting refresh',
     );
   });
 

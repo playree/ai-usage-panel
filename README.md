@@ -16,7 +16,7 @@ A VS Code extension that shows how much of the usage limits of Claude Code and C
   - Click it to open the panel.
 - **Panel** (AI Usage Panel in the Activity Bar): a card for Claude and for Codex.
   - Each card shows the limit used (such as `22% used`) and a bar for the 5-hour and the weekly limit. It also shows the time until the reset (the reset date in the tooltip) and when the values were read.
-  - The bars grow with the percentage shown. They are green up to 50% used, yellow up to 80%, and red above 80% (50% or more left, 20% or more, and below 20%).
+  - The bars grow with the percentage shown. Based on the displayed value, they are green up to 50% used, yellow up to 80%, and red above 80% (50% or more left, 20% or more, and below 20%).
   - Other limits, such as the weekly limit of one model, are shown on rows of their own. They are never added to the main ones.
   - While the panel is shown, the times are updated every second on your machine, without reading the usage again.
   - Problems are told apart in words, not only by colour: a CLI that cannot be used (for example, not installed), a sign-out, a sign-in without usage limits, an error and a paused Claude refresh. Each card says what to do, with buttons for the installation guide, the path setting, a refresh and the log.

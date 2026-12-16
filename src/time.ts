@@ -53,19 +53,10 @@ export function percentDisplay(value: unknown): PercentDisplay {
   return value === 'remaining' ? 'remaining' : DEFAULT_PERCENT_DISPLAY;
 }
 
-/** The used percentage to show, rounded to a whole number from 0 to 100 (99.6% used → 100% used). */
-export function usedPercent(usedPercent: number | null): number | null {
-  if (usedPercent === null) return null;
-  return Math.min(100, Math.max(0, Math.round(usedPercent)));
-}
-
-/**
- * The remaining percentage to show: 100 − the used percentage shown (99.6% used → 100% used → 0% left), so that the two
- * always add up to 100 and the colour of a bar agrees with the number beside it.
- */
+/** The remaining percentage to show: 100 − used, rounded to a whole number from 0 to 100, as in 0.1.0. */
 export function remainingPercent(used: number | null): number | null {
-  const shown = usedPercent(used);
-  return shown === null ? null : 100 - shown;
+  if (used === null) return null;
+  return Math.min(100, Math.max(0, Math.round(100 - used)));
 }
 
 /** The remaining percentage from which a window is shown as `high`, and below which as `low`. */
@@ -73,8 +64,8 @@ const HIGH_REMAINING_PERCENT = 50;
 const LOW_REMAINING_PERCENT = 20;
 
 /**
- * How much of a window is left, for the colour of its bar: 50% or more, 20% or more, or less than 20% (50% used or
- * less, 80% or less, or more than 80%). It is the same whichever percentage is shown.
+ * The bar colour is based on the displayed percentage: 50% or more left, 20% or more left, or less than 20% left
+ * (50% used or less, 80% used or less, or more than 80% used).
  */
 export type RemainingLevel = 'high' | 'medium' | 'low';
 
@@ -109,10 +100,11 @@ export type WindowView = {
 
 export function describeWindow(window: WindowValues, nowMs: number): WindowView {
   const status = windowStatus(window, nowMs);
+  const remaining = status === 'ok' ? remainingPercent(window.usedPercent) : null;
   return {
     status,
-    usedPercent: status === 'ok' ? usedPercent(window.usedPercent) : null,
-    remainingPercent: status === 'ok' ? remainingPercent(window.usedPercent) : null,
+    usedPercent: remaining === null ? null : 100 - remaining,
+    remainingPercent: remaining,
     resetInMs: status !== 'awaitingRefresh' && window.resetsAtMs !== null ? window.resetsAtMs - nowMs : null,
   };
 }

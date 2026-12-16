@@ -14,7 +14,6 @@ import {
   remainingLevel,
   remainingPercent,
   staleAfterMs,
-  usedPercent,
   windowStatus,
   type Translate,
 } from '../src/time';
@@ -51,23 +50,25 @@ function usageWindow(overrides: Partial<UsageWindow> = {}): UsageWindow {
   return { id: 'w', kind: 'fiveHour', bucket: null, durationMinutes: 300, usedPercent: 40, resetsAtMs: NOW + HOUR, ...overrides };
 }
 
-describe('usedPercent', () => {
+describe('displayed usage percentages', () => {
   it.each([
     [0, 0],
     [0.4, 0],
+    [0.5, 0],
     [16, 16],
-    [44.5, 45],
+    [44.5, 44],
+    [50.5, 50],
+    [80.5, 80],
     [99.4, 99],
+    [99.5, 99],
     [99.6, 100],
     [100, 100],
     [-1, 0],
     [101, 100],
-  ])('is %s%% used → %s%% used', (used, shown) => {
-    expect(usedPercent(used)).toBe(shown);
-  });
-
-  it('is null when the used percentage is unknown', () => {
-    expect(usedPercent(null)).toBeNull();
+  ])('shows %s percent used as %s percent used and the complementary percentage left', (used, shown) => {
+    const view = describeWindow(usageWindow({ usedPercent: used }), NOW);
+    expect(displayedPercent(view, 'used')).toBe(shown);
+    expect(displayedPercent(view, 'remaining')).toBe(100 - shown);
   });
 });
 
@@ -88,12 +89,13 @@ describe('remainingPercent', () => {
     [0, 100],
     [0.4, 100],
     [16, 84],
-    [44.5, 55],
-    [80.5, 19],
+    [44.5, 56],
+    [50.5, 50],
+    [80.5, 20],
     [99.4, 1],
     [99.6, 0],
     [100, 0],
-  ])('is %s%% used → %s%% left', (used, left) => {
+  ])('shows %s percent used as %s percent left', (used, left) => {
     expect(remainingPercent(used)).toBe(left);
   });
 
@@ -116,11 +118,14 @@ describe('remainingLevel', () => {
 
   it.each([
     [50, 'high'],
-    [50.5, 'medium'],
+    [50.5, 'high'],
+    [50.51, 'medium'],
     [80, 'medium'],
-    [80.5, 'low'],
-  ] as const)('agrees with the used percentage shown: %s%% used → %s', (used, level) => {
-    expect(remainingLevel(remainingPercent(used)!)).toBe(level);
+    [80.5, 'medium'],
+    [80.51, 'low'],
+  ] as const)('keeps the original bar colour for %s percent used (%s)', (used, level) => {
+    const view = describeWindow(usageWindow({ usedPercent: used }), NOW);
+    expect(remainingLevel(view.remainingPercent!)).toBe(level);
   });
 });
 
