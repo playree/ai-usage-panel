@@ -3,7 +3,7 @@ import { describeWindow, fillPlaceholders, formatDuration, type Translate } from
 
 /*
  * A one-line English summary of a provider state for the output channel, such as
- * "ok: 5-hour 98% left (resets in 2h 3m), weekly 98% left (resets in 6d 2h)". It holds only the values of the
+ * "ok: 5-hour 2% used (resets in 2h 3m), weekly 2% used (resets in 6d 2h)". It holds only the values of the
  * snapshot, which hold no account identifiers.
  */
 
@@ -20,9 +20,9 @@ function label(window: UsageWindow): string {
 function describe(window: UsageWindow, nowMs: number): string {
   const view = describeWindow(window, nowMs);
   if (view.status === 'awaitingRefresh') return `${label(window)} reset, awaiting refresh`;
-  const remaining = view.remainingPercent === null ? 'unknown' : `${view.remainingPercent}% left`;
+  const used = view.usedPercent === null ? 'unknown' : `${view.usedPercent}% used`;
   const reset = view.resetInMs === null ? '' : ` (resets in ${formatDuration(view.resetInMs, untranslated)})`;
-  return `${label(window)} ${remaining}${reset}`;
+  return `${label(window)} ${used}${reset}`;
 }
 
 export function summarizeState(state: ProviderState, nowMs: number): string {

@@ -169,11 +169,25 @@
           "markdownDescription": "%config.staleAfterMinutes.description%",
           "order": 5
         },
+        "aiUsagePanel.percentDisplay": {
+          "type": "string",
+          "enum": [
+            "used",
+            "remaining"
+          ],
+          "default": "used",
+          "markdownDescription": "%config.percentDisplay.description%",
+          "markdownEnumDescriptions": [
+            "%config.percentDisplay.used.description%",
+            "%config.percentDisplay.remaining.description%"
+          ],
+          "order": 6
+        },
         "aiUsagePanel.statusBar.enabled": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "%config.statusBar.enabled.description%",
-          "order": 6
+          "order": 7
         }
       }
     }

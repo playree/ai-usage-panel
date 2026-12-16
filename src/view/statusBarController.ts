@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { PROVIDERS } from '../model';
 import type { UsageManager } from '../services/usageManager';
-import { dateTimeFormatter } from '../time';
+import { dateTimeFormatter, type PercentDisplay } from '../time';
 import { nextTextChangeMs, statusBarText, statusBarTooltip } from './statusBar';
 
 const MINUTE_MS = 60_000;
@@ -24,6 +24,8 @@ export class StatusBarController implements vscode.Disposable {
     openPanelCommand: string,
     /** `aiUsagePanel.staleAfterMinutes` in milliseconds. The caller redraws the views when it changes. */
     private readonly staleAfterMs: () => number,
+    /** `aiUsagePanel.percentDisplay`. The caller redraws the views when it changes. */
+    private readonly percentDisplay: () => PercentDisplay,
   ) {
     this.item = vscode.window.createStatusBarItem('aiUsagePanel.status', vscode.StatusBarAlignment.Right, 100);
     this.item.name = 'AI Usage Panel';
@@ -72,11 +74,14 @@ export class StatusBarController implements vscode.Disposable {
     }
     const now = Date.now();
     const staleAfterMs = this.staleAfterMs();
-    const text = statusBarText(view, now, staleAfterMs, providers);
+    const display = this.percentDisplay();
+    const text = statusBarText(view, now, staleAfterMs, providers, display);
     this.item.text = text;
-    this.item.accessibilityInformation = { label: `AI Usage Panel ${text}` };
+    // The text does not say whether the numbers are used or left: the label does.
+    const kind = display === 'used' ? vscode.l10n.t('Used') : vscode.l10n.t('Remaining');
+    this.item.accessibilityInformation = { label: `AI Usage Panel ${kind} ${text}` };
     const tooltip = new vscode.MarkdownString(
-      statusBarTooltip(view, now, vscode.l10n.t, this.formatDateTime, staleAfterMs, providers),
+      statusBarTooltip(view, now, vscode.l10n.t, this.formatDateTime, staleAfterMs, providers, display),
     );
     tooltip.supportThemeIcons = true;
     this.item.tooltip = tooltip;

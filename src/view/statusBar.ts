@@ -1,11 +1,22 @@
 import { PROVIDER_TITLES, PROVIDERS, type Provider, type ProviderState, type UsageWindow } from '../model';
 import type { UsageView } from '../services/usageManager';
-import { DEFAULT_STALE_AFTER_MS, describeWindow, formatDuration, formatRelative, isStale, type Translate } from '../time';
+import {
+  DEFAULT_PERCENT_DISPLAY,
+  DEFAULT_STALE_AFTER_MS,
+  describeWindow,
+  displayedPercent,
+  formatDuration,
+  formatRelative,
+  isStale,
+  percentMessage,
+  type PercentDisplay,
+  type Translate,
+} from '../time';
 import { displayWindows, mainWindow, providerNotices, windowLabel } from './viewModel';
 
 /*
- * The text and the tooltip of the status bar item, such as "Claude:[ 78% / 42% ] Codex:[ 64% / 85% ]" (the 5-hour and the
- * weekly limit left). It does not depend on the VS Code API.
+ * The text and the tooltip of the status bar item, such as "Claude:[ 22% / 58% ] Codex:[ 36% / 15% ]" (the 5-hour and the
+ * weekly limit used, or left as `aiUsagePanel.percentDisplay` says). It does not depend on the VS Code API.
  */
 
 /** Shown for a value that is unknown, or whose window was reset and not read again. */
@@ -18,17 +29,23 @@ export function isStateStale(state: ProviderState, nowMs: number, staleAfterMs: 
   return state.snapshot !== null && isStale(state.snapshot.observedAtMs, nowMs, staleAfterMs);
 }
 
-function percentText(window: UsageWindow | null, nowMs: number, stale: boolean): string {
+function percentText(window: UsageWindow | null, nowMs: number, stale: boolean, display: PercentDisplay): string {
   if (window === null) return UNKNOWN_TEXT;
-  const view = describeWindow(window, nowMs);
-  if (view.remainingPercent === null) return UNKNOWN_TEXT;
-  return `${stale ? STALE_PREFIX : ''}${view.remainingPercent}%`;
+  const percent = displayedPercent(describeWindow(window, nowMs), display);
+  if (percent === null) return UNKNOWN_TEXT;
+  return `${stale ? STALE_PREFIX : ''}${percent}%`;
 }
 
-export function providerStatusText(provider: Provider, state: ProviderState, nowMs: number, staleAfterMs: number): string {
+export function providerStatusText(
+  provider: Provider,
+  state: ProviderState,
+  nowMs: number,
+  staleAfterMs: number,
+  display: PercentDisplay = DEFAULT_PERCENT_DISPLAY,
+): string {
   const stale = isStateStale(state, nowMs, staleAfterMs);
-  const fiveHour = percentText(mainWindow(state, 'fiveHour'), nowMs, stale);
-  const weekly = percentText(mainWindow(state, 'weekly'), nowMs, stale);
+  const fiveHour = percentText(mainWindow(state, 'fiveHour'), nowMs, stale, display);
+  const weekly = percentText(mainWindow(state, 'weekly'), nowMs, stale, display);
   return `${PROVIDER_TITLES[provider]}:[ ${fiveHour} / ${weekly} ]`;
 }
 
@@ -37,8 +54,11 @@ export function statusBarText(
   nowMs: number,
   staleAfterMs: number = DEFAULT_STALE_AFTER_MS,
   providers: readonly Provider[] = PROVIDERS,
+  display: PercentDisplay = DEFAULT_PERCENT_DISPLAY,
 ): string {
-  return providers.map((provider) => providerStatusText(provider, view.states[provider], nowMs, staleAfterMs)).join(' ');
+  return providers
+    .map((provider) => providerStatusText(provider, view.states[provider], nowMs, staleAfterMs, display))
+    .join(' ');
 }
 
 /**
@@ -73,24 +93,26 @@ export function nextTextChangeMs(
   return ahead.length === 0 ? null : Math.min(...ahead);
 }
 
-/** One line of a window, such as "5-hour limit: 78% left · Resets in 2h 15m (12/14 15:30)". */
+/** One line of a window, such as "5-hour limit: 22% used · Resets in 2h 15m (12/14 15:30)". */
 export function windowLine(
   window: UsageWindow,
   nowMs: number,
   t: Translate,
   formatDateTime: (ms: number) => string,
+  display: PercentDisplay = DEFAULT_PERCENT_DISPLAY,
 ): string {
   const label = windowLabel(window, t);
   const view = describeWindow(window, nowMs);
   if (view.status === 'awaitingRefresh' && window.resetsAtMs !== null) {
     return `${label}: ${t('Awaiting refresh')} · ${t('Reset at {0}', formatDateTime(window.resetsAtMs))}`;
   }
-  const remaining = view.remainingPercent === null ? t('Unknown') : t('{0}% left', view.remainingPercent);
+  const percent = displayedPercent(view, display);
+  const value = percent === null ? t('Unknown') : percentMessage(percent, display, t);
   const reset =
     view.resetInMs === null || window.resetsAtMs === null
       ? ''
       : ` · ${t('Resets in {0}', formatDuration(view.resetInMs, t))} (${formatDateTime(window.resetsAtMs)})`;
-  return `${label}: ${remaining}${reset}`;
+  return `${label}: ${value}${reset}`;
 }
 
 function providerTooltip(
@@ -100,13 +122,14 @@ function providerTooltip(
   t: Translate,
   formatDateTime: (ms: number) => string,
   staleAfterMs: number,
+  display: PercentDisplay,
 ): string {
   const state = view.states[provider];
   const heading = view.refreshing[provider]
     ? `**${PROVIDER_TITLES[provider]}** · ${escapeMarkdown(t('Refreshing…'))}`
     : `**${PROVIDER_TITLES[provider]}**`;
   const lines = displayWindows(provider, state).map(
-    (window) => `- ${escapeMarkdown(windowLine(window, nowMs, t, formatDateTime))}`,
+    (window) => `- ${escapeMarkdown(windowLine(window, nowMs, t, formatDateTime, display))}`,
   );
   const observedAtMs = state.snapshot?.observedAtMs;
   const updated =
@@ -130,8 +153,9 @@ export function statusBarTooltip(
   formatDateTime: (ms: number) => string,
   staleAfterMs: number = DEFAULT_STALE_AFTER_MS,
   providers: readonly Provider[] = PROVIDERS,
+  display: PercentDisplay = DEFAULT_PERCENT_DISPLAY,
 ): string {
   return providers
-    .map((provider) => providerTooltip(provider, view, nowMs, t, formatDateTime, staleAfterMs))
+    .map((provider) => providerTooltip(provider, view, nowMs, t, formatDateTime, staleAfterMs, display))
     .join('\n\n---\n\n');
 }

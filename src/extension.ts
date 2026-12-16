@@ -10,7 +10,7 @@ import { defaultCacheDirectory, UsageCache } from './services/cache';
 import { RefreshScheduler, refreshIntervalMs } from './services/scheduler';
 import { UsageManager, type RunObserver } from './services/usageManager';
 import { stateKey, summarizeState } from './summary';
-import { staleAfterMs } from './time';
+import { percentDisplay, staleAfterMs, type PercentDisplay } from './time';
 import { PANEL_VIEW_ID, UsagePanelProvider } from './view/panelProvider';
 import type { NoticeAction } from './view/protocol';
 import { StatusBarController } from './view/statusBarController';
@@ -20,6 +20,7 @@ const CODEX_EXECUTABLE_PATH = 'codex.executablePath';
 const CLAUDE_EXECUTABLE_PATH = 'claude.executablePath';
 const REFRESH_INTERVAL_SECONDS = 'refreshIntervalSeconds';
 const STALE_AFTER_MINUTES = 'staleAfterMinutes';
+const PERCENT_DISPLAY = 'percentDisplay';
 const ENABLED_SETTINGS: Readonly<Record<Provider, string>> = { claude: 'claude.enabled', codex: 'codex.enabled' };
 const EXECUTABLE_PATH_SETTINGS: Readonly<Record<Provider, string>> = {
   claude: CLAUDE_EXECUTABLE_PATH,
@@ -148,6 +149,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const configuration = (): vscode.WorkspaceConfiguration => vscode.workspace.getConfiguration(SECTION);
   const isEnabled = (provider: Provider): boolean => configuration().get<boolean>(ENABLED_SETTINGS[provider], true) !== false;
   const staleAfter = (): number => staleAfterMs(configuration().get(STALE_AFTER_MINUTES));
+  const display = (): PercentDisplay => percentDisplay(configuration().get(PERCENT_DISPLAY));
   const interval = (): number => refreshIntervalMs(configuration().get(REFRESH_INTERVAL_SECONDS));
   const codexScheduler = new RefreshScheduler(manager.track('codex', () => codex.refreshOutcome()), interval());
   // An automatic refresh of Claude does not run while it is stopped (see ClaudeProvider): only a manual one resumes it.
@@ -238,13 +240,14 @@ export function activate(context: vscode.ExtensionContext): void {
   const refreshAll = (): Promise<void> => manager.refreshAll();
   context.subscriptions.push(
     manager.onDidChange(setRefreshingContext),
-    new StatusBarController(manager, SECTION, 'aiUsagePanel.openPanel', staleAfter),
+    new StatusBarController(manager, SECTION, 'aiUsagePanel.openPanel', staleAfter, display),
     vscode.window.registerWebviewViewProvider(
       PANEL_VIEW_ID,
       new UsagePanelProvider(context.extensionUri, manager, {
         runNoticeAction,
         openSettings: () => void openSettings(),
         staleAfterMs: staleAfter,
+        percentDisplay: display,
       }),
     ),
     vscode.commands.registerCommand('aiUsagePanel.refresh', refreshAll),
@@ -264,7 +267,12 @@ export function activate(context: vscode.ExtensionContext): void {
         codexScheduler.setIntervalMs(interval());
         claudeScheduler.setIntervalMs(interval());
       }
-      if (event.affectsConfiguration(`${SECTION}.${STALE_AFTER_MINUTES}`)) manager.redraw();
+      if (
+        event.affectsConfiguration(`${SECTION}.${STALE_AFTER_MINUTES}`) ||
+        event.affectsConfiguration(`${SECTION}.${PERCENT_DISPLAY}`)
+      ) {
+        manager.redraw();
+      }
       for (const name of PROVIDER_ORDER) {
         if (event.affectsConfiguration(`${SECTION}.${ENABLED_SETTINGS[name]}`)) applyEnabled(name);
         if (event.affectsConfiguration(`${SECTION}.${EXECUTABLE_PATH_SETTINGS[name]}`)) restart(name);

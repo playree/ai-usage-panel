@@ -53,6 +53,7 @@ describe('package.json', () => {
       'aiUsagePanel.codex.executablePath': '',
       'aiUsagePanel.refreshIntervalSeconds': 300,
       'aiUsagePanel.staleAfterMinutes': 15,
+      'aiUsagePanel.percentDisplay': 'used',
       'aiUsagePanel.statusBar.enabled': true,
     });
     expect(properties['aiUsagePanel.refreshIntervalSeconds'].minimum).toBe(60);

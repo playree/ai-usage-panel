@@ -10,7 +10,7 @@ import {
 } from '../model';
 import { MIN_CLAUDE_VERSION } from '../providers/claude/parse';
 import type { UsageView } from '../services/usageManager';
-import { DEFAULT_STALE_AFTER_MS, type Translate } from '../time';
+import { DEFAULT_PERCENT_DISPLAY, DEFAULT_STALE_AFTER_MS, type PercentDisplay, type Translate } from '../time';
 import type {
   CardModel,
   NoticeAction,
@@ -246,6 +246,7 @@ export const WEBVIEW_MESSAGES: readonly string[] = [
   '{0}m ago',
   '{0}h ago',
   '{0}d ago',
+  '{0}% used',
   '{0}% left',
   'Resets in {0}',
   'Resets at {0}',
@@ -259,6 +260,7 @@ export const WEBVIEW_MESSAGES: readonly string[] = [
   'Stale',
   'These values are older than {0} minutes.',
   'Refreshing…',
+  'Used',
   'Remaining',
 ];
 
@@ -294,11 +296,13 @@ export function buildPanelModel(
   t: Translate,
   language: string,
   staleAfterMs: number = DEFAULT_STALE_AFTER_MS,
+  percentDisplay: PercentDisplay = DEFAULT_PERCENT_DISPLAY,
 ): PanelModel {
   return {
     cards: PROVIDERS.filter((provider) => view.enabled[provider]).map((provider) => buildCard(provider, view, t)),
     welcome: buildWelcome(view, t),
     staleAfterMs,
+    percentDisplay,
     language,
     strings: buildStrings(t),
   };

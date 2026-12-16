@@ -2,20 +2,21 @@
 
 [日本語](README.ja.md)
 
-A VS Code extension that shows the remaining usage limits of Claude Code and Codex (the 5-hour and the weekly windows) and the time until they reset, in the status bar and in a panel of the sidebar.
+A VS Code extension that shows how much of the usage limits of Claude Code and Codex is used (the 5-hour and the weekly windows) and the time until they reset, in the status bar and in a panel of the sidebar.
 
-![The AI Usage Panel in the sidebar and the limits left in the status bar](images/screenshot.png)
+![The AI Usage Panel in the sidebar and the limits used in the status bar](images/screenshot.png)
 
 ## What it shows
 
-- **Status bar:** the 5-hour and the weekly limit left of each service, such as `Claude:[ 78% / 42% ] Codex:[ 64% / 85% ]`.
+- **Status bar:** the 5-hour and the weekly limit used of each service, such as `Claude:[ 22% / 58% ] Codex:[ 36% / 15% ]`.
+  - Set `aiUsagePanel.percentDisplay` to `remaining` to show how much is left instead, in the status bar and in the panel.
   - A value that is unknown, or whose window has reset and has not been read again, is shown as `—`.
   - A value older than 15 minutes (`aiUsagePanel.staleAfterMinutes`) starts with `~`.
   - The tooltip has the reset date and the time left of every limit. It also has when the values were read, and any error.
   - Click it to open the panel.
 - **Panel** (AI Usage Panel in the Activity Bar): a card for Claude and for Codex.
-  - Each card shows the limit left and a bar for the 5-hour and the weekly limit. It also shows the time until the reset (the reset date in the tooltip) and when the values were read.
-  - The bars are green with 50% or more left, yellow with 20% or more, and red below 20%.
+  - Each card shows the limit used (such as `22% used`) and a bar for the 5-hour and the weekly limit. It also shows the time until the reset (the reset date in the tooltip) and when the values were read.
+  - The bars grow with the percentage shown. Based on the displayed value, they are green up to 50% used, yellow up to 80%, and red above 80% (50% or more left, 20% or more, and below 20%).
   - Other limits, such as the weekly limit of one model, are shown on rows of their own. They are never added to the main ones.
   - While the panel is shown, the times are updated every second on your machine, without reading the usage again.
   - Problems are told apart in words, not only by colour: a CLI that cannot be used (for example, not installed), a sign-out, a sign-in without usage limits, an error and a paused Claude refresh. Each card says what to do, with buttons for the installation guide, the path setting, a refresh and the log.
@@ -94,7 +95,8 @@ Changes take effect without restarting VS Code.
 | `aiUsagePanel.codex.executablePath` | (empty) | The absolute path of the Codex CLI. Leave empty to find `codex` on PATH. Only the user settings are read. A value in workspace settings is ignored. |
 | `aiUsagePanel.refreshIntervalSeconds` | `300` | How often to read the usage limits of Claude and Codex, in seconds. The minimum is 60. A smaller value is read as 60. After failures in a row, it tries again after 1 minute, then 2, 4… up to 30 minutes, instead of the interval. If a Claude read cannot be confirmed to be handled locally, Claude is not read automatically again until a manual refresh. |
 | `aiUsagePanel.staleAfterMinutes` | `15` | After how many minutes the values read last are shown as stale. |
-| `aiUsagePanel.statusBar.enabled` | `true` | Show the limits left in the status bar. |
+| `aiUsagePanel.percentDisplay` | `used` | What the percentages show: `used` (how much is used, such as `22% used`) or `remaining` (how much is left, such as `78% left`). The colour of the bars is the same either way. |
+| `aiUsagePanel.statusBar.enabled` | `true` | Show the limits in the status bar. |
 
 ## Commands
 

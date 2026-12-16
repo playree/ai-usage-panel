@@ -1,6 +1,6 @@
 {
   "displayName": "AI Usage Panel",
-  "description": "Shows the remaining usage limits of Claude Code and Codex (5-hour and weekly) in VS Code.",
+  "description": "Shows the usage limits of Claude Code and Codex (5-hour and weekly) in VS Code.",
   "command.refresh.title": "Refresh Usage",
   "config.refreshIntervalSeconds.description": "How often to read the usage limits, in seconds (at least 60). After failures in a row, it tries again after 1 minute, then 2, 4… up to 30 minutes, instead of the interval. If a Claude read cannot be confirmed to be handled locally, Claude is not read automatically again until a manual refresh.",
   "config.claude.executablePath.description": "The absolute path of the Claude Code CLI (`claude`) to run as `claude -p /usage`. Leave empty to find `claude` on PATH; the copy of `claude` inside the Claude Code extension is not used. Read from the user settings only: a value in workspace settings is ignored. On Windows, give the path of `claude.exe`; a script shim such as `claude.cmd` is not supported yet.",
@@ -10,9 +10,12 @@
   "command.refreshing.title": "Refreshing Usage…",
   "command.openPanel.title": "Open Panel",
   "command.openSettings.title": "Open Settings",
-  "config.statusBar.enabled.description": "Show the remaining 5-hour and weekly limits of Claude and Codex in the status bar, such as `Claude:[ 78% / 42% ] Codex:[ 64% / 85% ]`. Click it to open the panel.",
+  "config.statusBar.enabled.description": "Show the 5-hour and weekly limits of Claude and Codex in the status bar, such as `Claude:[ 22% / 58% ] Codex:[ 36% / 15% ]` (used, or left as `#aiUsagePanel.percentDisplay#` says). Click it to open the panel.",
   "command.openDiagnostics.title": "Open Diagnostics",
   "config.claude.enabled.description": "Read and show the usage limits of Claude Code. Turning it off prevents new `claude` processes and hides Claude from the panel and status bar. A usage check already running can finish.",
   "config.codex.enabled.description": "Read and show the usage limits of Codex. When off, `codex` is not started and Codex is left out of the panel and the status bar.",
+  "config.percentDisplay.description": "What the percentages in the status bar and the panel show: how much of each limit is used, or how much is left. The bars of the panel grow with the percentage shown; their colour is the same either way.",
+  "config.percentDisplay.used.description": "How much is used, such as `22% used`.",
+  "config.percentDisplay.remaining.description": "How much is left, such as `78% left`.",
   "config.staleAfterMinutes.description": "After how many minutes the values read last are shown as stale (`~` in the status bar, a mark in the panel)."
 }
