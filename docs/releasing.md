@@ -15,7 +15,7 @@
 2. main から GitHub Release（タグ `vX.Y.Z`、タイトルも `vX.Y.Z`、ノートは CHANGELOG のそのバージョンの内容）を作る。タグが指す main のコミットに `release-trigger.yml` があり、main の先端に `release.yml` があることを確かめる。
    - Release を公開すると、タグ側の [`release-trigger.yml`](../.github/workflows/release-trigger.yml) が main の [`release.yml`](../.github/workflows/release.yml) を起動する。
    - `validate-release` ジョブが、安定版の Release が公開済みで、タグのコミットがイベントの SHA と一致して main にあり、タグと `version` が一致することを確かめる。
-   - `vsix` ジョブが検証済みのコミットで `pnpm typecheck`・`pnpm test`・`pnpm package` を行い、.vsix を作る。`marketplace-tool` ジョブは `release.yml` と同じ main のコミットから公開用の vsce を用意する。`marketplace-publish` ジョブはこの 2 つの成果物を受け取り、Environment `marketplace` から公開する。`id-token: write` は公開ジョブだけに付ける。
+   - `vsix` ジョブが検証済みのコミットで `pnpm typecheck`・`pnpm test`・`pnpm package` を行い、.vsix を作る。`marketplace-tool` ジョブは `release.yml` と同じ main のコミットから公開用の vsce を用意する。`marketplace-publish` ジョブはこの 2 つの成果物を受け取り、Environment `marketplace` から公開する。公開の直前に Release とタグを読み直し、安定版として公開されていなければ公開を飛ばし、タグが検証したコミットを指していなければ失敗にする（検証の後に Release をプレリリースに戻したときや、このジョブだけを再実行したときに備える）。`id-token: write` は公開ジョブだけに付ける。
    - Marketplace の Trusted Publishing（`vsce publish --oidc`）で公開するので、PAT は使わない。`marketplace-tool` は [.github/vsce/](../.github/vsce/package.json) の `package-lock.json` で依存まで固定した vsce を `npm ci --ignore-scripts` で入れる（`--oidc` は 4.1.0 以降。.vsix を作る vsce は devDependencies のもの）。公開用の vsce を上げるときは `.github/vsce` で `npm install --ignore-scripts @vscode/vsce@<バージョン> --save-exact` を実行してコミットする。
    - GitHub Release がプレリリースに指定されている場合や、タグに SemVer のプレリリース接尾辞（`-rc.1` など）がある場合は公開を飛ばす。
    - Marketplace への自動公開は、GitHub Release を初めて公開する際に実行する。公開済みの `vX.Y.Z` の Release をプレリリースから安定版に変更した場合は、下の「CI から公開できないとき」の手順で公開する。

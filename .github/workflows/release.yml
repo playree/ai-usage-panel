@@ -162,31 +162,67 @@ jobs:
 
   # 成果物を受け取り、Trusted Publishing で .vsix を公開する。公開済みのバージョンは飛ばす。
   marketplace-publish:
-    needs: [vsix, marketplace-tool]
+    needs: [validate-release, vsix, marketplace-tool]
     runs-on: ubuntu-latest
     environment: marketplace
     permissions:
+      # 公開直前に Release とタグを読み直すため
+      contents: read
       id-token: write
     steps:
-      - uses: actions/setup-node@v7
+      # 検証の後に Release がプレリリースや下書きに戻された場合や、このジョブだけを再実行した場合に備え、公開の直前に読み直す。
+      # 安定版として公開されていなければ公開を飛ばし、タグが検証したコミットを指していなければ失敗にする。
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ needs.validate-release.outputs.commit }}
+        shell: bash
+        run: |
+          published=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
+            --jq '.draft == false and .prerelease == false and .published_at != null')
+          if [[ "$published" != true ]]; then
+            echo "::notice::Skipping the release because it is no longer published as a stable release."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # API のエラーで止まるよう、プロセス置換ではなくコマンド置換で受け取る
+          object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
+          read -r type sha <<<"$object"
+          # 注釈付きタグはタグオブジェクトを指すので、コミットまでたどる
+          while [[ "$type" == tag ]]; do
+            object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq '.object.type + " " + .object.sha')
+            read -r type sha <<<"$object"
+          done
+          if [[ "$type" != commit || "$sha" != "$COMMIT" ]]; then
+            echo "::error::The release tag $TAG no longer points to the validated commit $COMMIT."
+            exit 1
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - if: steps.release.outputs.publish == 'true'
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           package-manager-cache: false
 
       # 再実行時も依存ジョブが返した ID を使い、成果物をそれぞれ指定のディレクトリに展開する。
-      - uses: actions/download-artifact@v8
+      - if: steps.release.outputs.publish == 'true'
+        uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.vsix.outputs.artifact-id }}
           path: ${{ runner.temp }}/vsix
           merge-multiple: true
 
-      - uses: actions/download-artifact@v8
+      - if: steps.release.outputs.publish == 'true'
+        uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.marketplace-tool.outputs.artifact-id }}
           path: ${{ runner.temp }}/marketplace-tool
           merge-multiple: true
 
-      - run: |
+      - if: steps.release.outputs.publish == 'true'
+        run: |
           tool_dir="$RUNNER_TEMP/marketplace-tool"
           tar -xzf "$tool_dir/marketplace-tool.tar.gz" -C "$tool_dir"
           "$tool_dir/node_modules/.bin/vsce" publish --oidc --skip-duplicate --packagePath "$RUNNER_TEMP"/vsix/*.vsix
