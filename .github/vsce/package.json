@@ -1,0 +1,11 @@
+{
+  "name": "marketplace-publish",
+  "private": true,
+  "description": "release.yml の marketplace-publish ジョブが VS Code Marketplace への公開に使う vsce（npm ci --ignore-scripts で入れる）。minimatch は vsce が ^10.2.6 を求めるが、GHSA-g3hv-75wg-m249・GHSA-c859-jr93-m5j4 のため overrides で 11.0.8 以上にする（vsce が修正版を許すようになったら外す）",
+  "dependencies": {
+    "@vscode/vsce": "4.1.1"
+  },
+  "overrides": {
+    "minimatch": "^11.0.8"
+  }
+}

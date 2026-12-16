@@ -1,0 +1,228 @@
+name: Release
+
+# GitHub Release の公開を受け、release-trigger.yml が main でこのワークフローを起動する。
+# 依存のコードを実行するジョブ（vsix）と公開用の vsce を用意するジョブ（marketplace-tool）は OIDC トークンを要求できない権限で動かし、
+# checkout も依存のインストールもしない marketplace-publish にだけ id-token: write を与える。
+# Trusted Publishing には release.yml と main ブランチ専用の Environment marketplace を登録する。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published GitHub Release tag
+        required: true
+        type: string
+      commit:
+        description: Commit SHA of the published release tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # グループ単位では待機中の実行が 1 つしか残らないので、続けて Release を作っても公開が取り消されないよう、タグごとにグループを分ける
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  # Release の公開状態とタグを検証し、ビルドするコミットを確定する。
+  validate-release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.release.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
+        shell: bash
+        run: |
+          # SemVer のビルドメタデータ内の '-' はプレリリースの判定に使わない。
+          if [[ "${TAG%%+*}" == *-* ]]; then
+            echo "Skipping the SemVer prerelease."
+            exit 0
+          fi
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "::error::Expected a release tag in vX.Y.Z format."
+            exit 1
+          fi
+
+          published=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
+            --jq '.draft == false and .prerelease == false and .published_at != null')
+          if [[ "$published" != true ]]; then
+            echo "Skipping the release because it is not published as a stable release."
+            exit 0
+          fi
+
+          commit=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          if [[ "$commit" != "$RELEASE_COMMIT" ]]; then
+            echo "::error::The release tag $TAG points to a different commit than the requested SHA."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$commit" HEAD; then
+            echo "::error::The release tag $TAG is not on main."
+            exit 1
+          fi
+          version=$(git show "$commit:package.json" | python3 -c 'import json, sys; print(json.load(sys.stdin)["version"])')
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "::error::The release tag $TAG does not match the version in package.json (v$version)."
+            exit 1
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  # GitHub Release の設定とタグの SemVer の両方が安定版なら、拡張機能の .vsix を作る
+  vsix:
+    needs: validate-release
+    if: needs.validate-release.outputs.commit != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate-release.outputs.commit }}
+          persist-credentials: false
+
+      # pnpm のバージョンは package.json の packageManager から読む。
+      # 公開する .vsix を作るジョブなので、サードパーティのアクションはコミットで固定する
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      # 公開する .vsix を作るので、ほかのワークフローが書いたキャッシュは使わない（自動のキャッシュも切る）
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+
+      # vscode:prepublish で production ビルドも行う
+      - run: |
+          pnpm package
+          mkdir "$RUNNER_TEMP/vsix"
+          mv ./*.vsix "$RUNNER_TEMP/vsix/"
+
+      - id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: vsix-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/vsix
+          if-no-files-found: error
+          retention-days: 1
+
+  # 公開用の vsce は拡張のビルドとは別のジョブで用意する。lockfile で依存まで固定し、インストール時のスクリプトを無効にする。
+  marketplace-tool:
+    needs: validate-release
+    if: needs.validate-release.outputs.commit != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      # 公開用のツールは release.yml と同じ main のコミットから用意する。
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: /.github/vsce/
+          sparse-checkout-cone-mode: false
+
+      # vsce 4 は Node 22 以上が要る
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - working-directory: .github/vsce
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          # .bin/vsce のシンボリックリンクと実行権限を保つ
+          tar -czf "$RUNNER_TEMP/marketplace-tool.tar.gz" node_modules
+
+      - id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: marketplace-tool-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/marketplace-tool.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  # 成果物を受け取り、Trusted Publishing で .vsix を公開する。公開済みのバージョンは飛ばす。
+  marketplace-publish:
+    needs: [validate-release, vsix, marketplace-tool]
+    runs-on: ubuntu-latest
+    environment: marketplace
+    permissions:
+      # 公開直前に Release とタグを読み直すため
+      contents: read
+      id-token: write
+    steps:
+      # 検証の後に Release がプレリリースや下書きに戻された場合や、このジョブだけを再実行した場合に備え、公開の直前に読み直す。
+      # 安定版として公開されていなければ公開を飛ばし、タグが検証したコミットを指していなければ失敗にする。
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ needs.validate-release.outputs.commit }}
+        shell: bash
+        run: |
+          published=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
+            --jq '.draft == false and .prerelease == false and .published_at != null')
+          if [[ "$published" != true ]]; then
+            echo "::notice::Skipping the release because it is no longer published as a stable release."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # API のエラーで止まるよう、プロセス置換ではなくコマンド置換で受け取る
+          object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
+          read -r type sha <<<"$object"
+          # 注釈付きタグはタグオブジェクトを指すので、コミットまでたどる
+          while [[ "$type" == tag ]]; do
+            object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq '.object.type + " " + .object.sha')
+            read -r type sha <<<"$object"
+          done
+          if [[ "$type" != commit || "$sha" != "$COMMIT" ]]; then
+            echo "::error::The release tag $TAG no longer points to the validated commit $COMMIT."
+            exit 1
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - if: steps.release.outputs.publish == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # 再実行時も依存ジョブが返した ID を使い、成果物をそれぞれ指定のディレクトリに展開する。
+      - if: steps.release.outputs.publish == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.vsix.outputs.artifact-id }}
+          path: ${{ runner.temp }}/vsix
+          merge-multiple: true
+
+      - if: steps.release.outputs.publish == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.marketplace-tool.outputs.artifact-id }}
+          path: ${{ runner.temp }}/marketplace-tool
+          merge-multiple: true
+
+      - if: steps.release.outputs.publish == 'true'
+        run: |
+          tool_dir="$RUNNER_TEMP/marketplace-tool"
+          tar -xzf "$tool_dir/marketplace-tool.tar.gz" -C "$tool_dir"
+          "$tool_dir/node_modules/.bin/vsce" publish --oidc --skip-duplicate --packagePath "$RUNNER_TEMP"/vsix/*.vsix

@@ -1,0 +1,22 @@
+name: Trigger Marketplace release
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: ${{ !github.event.release.prerelease && startsWith(github.event.release.tag_name, 'v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      # Release イベントではタグ側の定義が動く。公開ワークフローは main の定義で実行する。
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            --raw-field "tag=$TAG" --raw-field "commit=$GITHUB_SHA"
