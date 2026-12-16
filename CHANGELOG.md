@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 - The percentages show how much of each limit is used by default, such as `Claude:[ 22% / 58% ]` and `22% used`, and the bars of the panel grow with it. The colour of the bars is unchanged. Set `aiUsagePanel.percentDisplay` to `remaining` to show how much is left, as before.
 - The log in the output channel shows the percentage used.

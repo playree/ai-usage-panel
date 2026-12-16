@@ -2,7 +2,7 @@
   "name": "ai-usage-panel",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "playree",
   "license": "MIT",
   "icon": "images/icon.png",
