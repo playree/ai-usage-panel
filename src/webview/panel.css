@@ -73,7 +73,10 @@ body.vscode-high-contrast-light .card {
   background: color-mix(in srgb, var(--vscode-foreground) 15%, transparent);
 }
 
-/* 50% or more left, 20% or more, less than 20% (remainingLevel in src/time.ts). */
+/*
+ * 50% or more left, 20% or more, less than 20% (50% used or less, 80% or less, more than 80%), whichever percentage is
+ * shown (remainingLevel in src/time.ts).
+ */
 .bar.level-high {
   --level: var(--vscode-charts-green, #388a34);
 }

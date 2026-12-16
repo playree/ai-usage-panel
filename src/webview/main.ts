@@ -1,11 +1,14 @@
 import {
   dateTimeFormatter,
   describeWindow,
+  displayedPercent,
   fillPlaceholders,
   formatDuration,
   formatRelative,
   isStale,
+  percentMessage,
   remainingLevel,
+  type PercentDisplay,
   type Translate,
 } from '../time';
 import type {
@@ -68,7 +71,7 @@ function post(message: WebviewMessage): void {
   vscode.postMessage(message);
 }
 
-function renderWindow(usage: WindowModel): HTMLElement {
+function renderWindow(usage: WindowModel, display: PercentDisplay): HTMLElement {
   const row = element('div', 'window');
   const head = element('div', 'window-head');
   const label = element('span', 'window-label', usage.label);
@@ -77,7 +80,7 @@ function renderWindow(usage: WindowModel): HTMLElement {
 
   const bar = element('div', 'bar');
   bar.setAttribute('role', 'progressbar');
-  bar.setAttribute('aria-label', `${usage.label} ${t('Remaining')}`);
+  bar.setAttribute('aria-label', `${usage.label} ${display === 'used' ? t('Used') : t('Remaining')}`);
   bar.setAttribute('aria-valuemin', '0');
   bar.setAttribute('aria-valuemax', '100');
   const fill = element('div', 'bar-fill');
@@ -92,17 +95,18 @@ function renderWindow(usage: WindowModel): HTMLElement {
     const awaiting = view.status === 'awaitingRefresh';
     row.classList.toggle('awaiting', awaiting);
     row.classList.toggle('unknown', view.remainingPercent === null);
-    const remaining = view.remainingPercent;
-    value.textContent = remaining === null ? UNKNOWN_TEXT : t('{0}% left', remaining);
-    fill.style.width = `${remaining ?? 0}%`;
-    const level = remaining === null ? null : remainingLevel(remaining);
+    const percent = displayedPercent(view, display);
+    value.textContent = percent === null ? UNKNOWN_TEXT : percentMessage(percent, display, t);
+    fill.style.width = `${percent ?? 0}%`;
+    // The colour tells how much is left, whichever percentage is shown.
+    const level = view.remainingPercent === null ? null : remainingLevel(view.remainingPercent);
     for (const name of LEVELS) bar.classList.toggle(`level-${name}`, name === level);
-    if (remaining === null) {
+    if (percent === null) {
       bar.removeAttribute('aria-valuenow');
       bar.setAttribute('aria-valuetext', awaiting ? t('Awaiting refresh') : t('Unknown'));
     } else {
-      bar.setAttribute('aria-valuenow', String(remaining));
-      bar.setAttribute('aria-valuetext', t('{0}% left', remaining));
+      bar.setAttribute('aria-valuenow', String(percent));
+      bar.setAttribute('aria-valuetext', percentMessage(percent, display, t));
     }
     if (awaiting && resetDate !== null) {
       reset.textContent = t('Awaiting refresh');
@@ -157,7 +161,7 @@ function renderWelcome(welcome: WelcomeModel): HTMLElement {
   return section;
 }
 
-function renderCard(card: CardModel, staleAfterMs: number): HTMLElement {
+function renderCard(card: CardModel, staleAfterMs: number, display: PercentDisplay): HTMLElement {
   const section = element('section', `card card-${card.provider}`);
   const titleId = `card-${card.provider}-title`;
   section.setAttribute('aria-labelledby', titleId);
@@ -172,7 +176,7 @@ function renderCard(card: CardModel, staleAfterMs: number): HTMLElement {
   for (const notice of card.notices) section.append(renderNotice(card, notice));
 
   const windows = element('div', 'windows');
-  for (const usage of card.windows) windows.append(renderWindow(usage));
+  for (const usage of card.windows) windows.append(renderWindow(usage, display));
   section.append(windows);
 
   const footer = element('footer', 'card-footer');
@@ -196,9 +200,9 @@ function render(): void {
   const focusKey = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.focusKey : undefined;
   updaters = [];
   formatDateTime = dateTimeFormatter(model.language);
-  const staleAfterMs = model.staleAfterMs;
+  const { staleAfterMs, percentDisplay } = model;
   const welcome = model.welcome === null ? [] : [renderWelcome(model.welcome)];
-  root.replaceChildren(...welcome, ...model.cards.map((card) => renderCard(card, staleAfterMs)));
+  root.replaceChildren(...welcome, ...model.cards.map((card) => renderCard(card, staleAfterMs, percentDisplay)));
   tick();
   if (focusKey !== undefined) {
     for (const node of root.querySelectorAll<HTMLElement>('[data-focus-key]')) {

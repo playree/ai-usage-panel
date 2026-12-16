@@ -8,10 +8,13 @@ import {
   fillPlaceholders,
   formatDuration,
   formatRelative,
+  displayedPercent,
   isStale,
+  percentDisplay,
   remainingLevel,
   remainingPercent,
   staleAfterMs,
+  usedPercent,
   windowStatus,
   type Translate,
 } from '../src/time';
@@ -48,12 +51,45 @@ function usageWindow(overrides: Partial<UsageWindow> = {}): UsageWindow {
   return { id: 'w', kind: 'fiveHour', bucket: null, durationMinutes: 300, usedPercent: 40, resetsAtMs: NOW + HOUR, ...overrides };
 }
 
+describe('usedPercent', () => {
+  it.each([
+    [0, 0],
+    [0.4, 0],
+    [16, 16],
+    [44.5, 45],
+    [99.4, 99],
+    [99.6, 100],
+    [100, 100],
+    [-1, 0],
+    [101, 100],
+  ])('is %s%% used → %s%% used', (used, shown) => {
+    expect(usedPercent(used)).toBe(shown);
+  });
+
+  it('is null when the used percentage is unknown', () => {
+    expect(usedPercent(null)).toBeNull();
+  });
+});
+
+describe('percentDisplay', () => {
+  it.each([
+    ['used', 'used'],
+    ['remaining', 'remaining'],
+    [undefined, 'used'],
+    ['left', 'used'],
+    [1, 'used'],
+  ] as const)('reads %s as %s', (value, display) => {
+    expect(percentDisplay(value)).toBe(display);
+  });
+});
+
 describe('remainingPercent', () => {
   it.each([
     [0, 100],
     [0.4, 100],
     [16, 84],
-    [44.5, 56],
+    [44.5, 55],
+    [80.5, 19],
     [99.4, 1],
     [99.6, 0],
     [100, 0],
@@ -77,18 +113,38 @@ describe('remainingLevel', () => {
   ] as const)('is %s%% left → %s', (remaining, level) => {
     expect(remainingLevel(remaining)).toBe(level);
   });
+
+  it.each([
+    [50, 'high'],
+    [50.5, 'medium'],
+    [80, 'medium'],
+    [80.5, 'low'],
+  ] as const)('agrees with the used percentage shown: %s%% used → %s', (used, level) => {
+    expect(remainingLevel(remainingPercent(used)!)).toBe(level);
+  });
 });
 
 describe('windowStatus / describeWindow', () => {
   it('shows the remaining percentage and the time until the reset', () => {
-    expect(describeWindow(usageWindow(), NOW)).toEqual({ status: 'ok', remainingPercent: 60, resetInMs: HOUR });
+    expect(describeWindow(usageWindow(), NOW)).toEqual({ status: 'ok', usedPercent: 40, remainingPercent: 60, resetInMs: HOUR });
+  });
+
+  it('gives the percentage of the setting to show', () => {
+    const view = describeWindow(usageWindow(), NOW);
+    expect(displayedPercent(view, 'used')).toBe(40);
+    expect(displayedPercent(view, 'remaining')).toBe(60);
   });
 
   it('waits for an update instead of assuming 100% once the reset time has passed', () => {
     for (const resetsAtMs of [NOW, NOW - MINUTE, NOW - 7 * DAY]) {
       const window = usageWindow({ usedPercent: 90, resetsAtMs });
       expect(windowStatus(window, NOW)).toBe('awaitingRefresh');
-      expect(describeWindow(window, NOW)).toEqual({ status: 'awaitingRefresh', remainingPercent: null, resetInMs: null });
+      expect(describeWindow(window, NOW)).toEqual({
+        status: 'awaitingRefresh',
+        usedPercent: null,
+        remainingPercent: null,
+        resetInMs: null,
+      });
     }
   });
 
@@ -99,6 +155,7 @@ describe('windowStatus / describeWindow', () => {
   it('is unknown when the used percentage is unknown', () => {
     expect(describeWindow(usageWindow({ usedPercent: null }), NOW)).toEqual({
       status: 'unknown',
+      usedPercent: null,
       remainingPercent: null,
       resetInMs: HOUR,
     });
@@ -111,6 +168,7 @@ describe('windowStatus / describeWindow', () => {
   it('has no time until the reset when the reset time is unknown', () => {
     expect(describeWindow(usageWindow({ resetsAtMs: null }), NOW)).toEqual({
       status: 'ok',
+      usedPercent: 40,
       remainingPercent: 60,
       resetInMs: null,
     });

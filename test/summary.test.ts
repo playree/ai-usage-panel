@@ -31,26 +31,26 @@ describe('summarizeState', () => {
         NOW,
       ),
     ).toBe(
-      'ok: 5-hour 98% left (resets in 2h 0m), weekly 56% left (resets in 2d 2h), 1440-minute unknown, Spark 5-hour reset, awaiting refresh',
+      'ok: 5-hour 2% used (resets in 2h 0m), weekly 45% used (resets in 2d 2h), 1440-minute unknown, Spark 5-hour reset, awaiting refresh',
     );
   });
 
   it('describes a state without a snapshot and its error', () => {
     expect(summarizeState({ status: 'unauthenticated', snapshot: null, lastAttemptAtMs: NOW }, NOW)).toBe('unauthenticated');
     expect(summarizeState(state([window({})], { status: 'error', error: 'initialize: timeout' }), NOW)).toBe(
-      'error [initialize: timeout]: 5-hour 98% left (resets in 2h 0m)',
+      'error [initialize: timeout]: 5-hour 2% used (resets in 2h 0m)',
     );
   });
 
   it('says when the automatic refresh is stopped', () => {
     expect(
       summarizeState(state([window({})], { status: 'error', error: 'no result', autoRefreshStopped: true }), NOW),
-    ).toBe('error [no result] (automatic refresh stopped): 5-hour 98% left (resets in 2h 0m)');
+    ).toBe('error [no result] (automatic refresh stopped): 5-hour 2% used (resets in 2h 0m)');
   });
 
   it('names a window of its own bucket without a known length by the bucket', () => {
     const other = window({ kind: 'other', bucket: { id: 'weekly_opus', name: null }, durationMinutes: null });
-    expect(summarizeState(state([other]), NOW)).toBe('ok: weekly_opus other 98% left (resets in 2h 0m)');
+    expect(summarizeState(state([other]), NOW)).toBe('ok: weekly_opus other 2% used (resets in 2h 0m)');
   });
 });
 

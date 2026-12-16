@@ -235,9 +235,15 @@ describe('buildPanelModel', () => {
     expect(buildPanelModel(view({}), t, 'en', 5 * MINUTE).staleAfterMs).toBe(5 * MINUTE);
   });
 
+  it('passes the percentage to show: used by default, or left when the setting asks for it', () => {
+    expect(buildPanelModel(view({}), t, 'en').percentDisplay).toBe('used');
+    expect(buildPanelModel(view({}), t, 'en', 5 * MINUTE, 'remaining').percentDisplay).toBe('remaining');
+  });
+
   it('passes the translations of the webview messages', () => {
     const model = buildPanelModel(view({}), tJa, 'ja');
     expect(Object.keys(model.strings)).toEqual(WEBVIEW_MESSAGES);
+    expect(model.strings['{0}% used']).toBe('使用 {0}%');
     expect(model.strings['{0}% left']).toBe('残り {0}%');
     expect(model.strings['Resets in {0}']).toBe('リセットまで {0}');
     expect(model.strings['Last updated: {0}']).toBe('最終取得：{0}');

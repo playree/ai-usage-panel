@@ -1,6 +1,6 @@
 {
   "displayName": "AI Usage Panel",
-  "description": "Claude Code と Codex の利用枠（5時間枠・週間枠）の残量を VS Code 内に表示します。",
+  "description": "Claude Code と Codex の利用枠（5時間枠・週間枠）の使用量を VS Code 内に表示します。",
   "command.refresh.title": "利用状況を更新",
   "config.refreshIntervalSeconds.description": "利用枠を読み取る間隔（秒、60 以上）。失敗が続いたときは、間隔の代わりに 1 分・2 分・4 分…と最大 30 分まで延ばしながら再試行します。Claude の読み取りが CLI の中で処理されたと確認できなかったときは、手動で更新するまで Claude を自動では読み取りません。",
   "config.claude.executablePath.description": "`claude -p /usage` として実行する Claude Code CLI（`claude`）の絶対パス。空のときは PATH から `claude` を探します（Claude Code 拡張に同梱の `claude` は使いません）。ユーザー設定の値だけを使い、ワークスペースの設定の値は無視します。Windows では `claude.exe` のパスを指定してください（`claude.cmd` などのスクリプトの shim にはまだ対応していません）。",
@@ -10,9 +10,12 @@
   "command.refreshing.title": "利用状況を更新中…",
   "command.openPanel.title": "パネルを開く",
   "command.openSettings.title": "設定を開く",
-  "config.statusBar.enabled.description": "Claude と Codex の 5 時間枠・週間枠の残量を `Claude:[ 78% / 42% ] Codex:[ 64% / 85% ]` のようにステータスバーに表示します。クリックするとパネルを開きます。",
+  "config.statusBar.enabled.description": "Claude と Codex の 5 時間枠・週間枠の使用量（`#aiUsagePanel.percentDisplay#` によっては残量）を `Claude:[ 22% / 58% ] Codex:[ 36% / 15% ]` のようにステータスバーに表示します。クリックするとパネルを開きます。",
   "command.openDiagnostics.title": "診断ログを開く",
   "config.claude.enabled.description": "Claude Code の利用枠を読み取って表示します。オフにすると `claude` の新規起動を止め、パネルとステータスバーから Claude を隠します。実行中の利用枠の確認は完了まで続けます。",
   "config.codex.enabled.description": "Codex の利用枠を読み取って表示します。オフのときは `codex` を起動せず、パネルとステータスバーに Codex を表示しません。",
+  "config.percentDisplay.description": "ステータスバーとパネルのパーセントで表示する内容。各枠の使用量か残量かを選びます。パネルのバーは表示するパーセントの分だけ伸びます。バーの色はどちらでも同じです。",
+  "config.percentDisplay.used.description": "使用量（例: `使用 22%`）を表示します。",
+  "config.percentDisplay.remaining.description": "残量（例: `残り 78%`）を表示します。",
   "config.staleAfterMinutes.description": "最後に読み取った値を古い値として表示するまでの時間（分）。ステータスバーでは `~` を付け、パネルでは印を付けます。"
 }

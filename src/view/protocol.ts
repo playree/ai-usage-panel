@@ -1,8 +1,9 @@
 import { PROVIDERS, type Provider } from '../model';
+import type { PercentDisplay } from '../time';
 
 /*
  * The messages between the extension host and the webview of the panel. The host sends the values and the translated
- * strings; the webview works out the remaining percentages and times itself every second, without asking the host.
+ * strings; the webview works out the percentages and times itself every second, without asking the host.
  */
 
 /** Why a card cannot show current values. */
@@ -69,6 +70,8 @@ export type PanelModel = {
   cards: CardModel[];
   welcome: WelcomeModel | null;
   staleAfterMs: number;
+  /** Whether the percentages show how much is used or how much is left. */
+  percentDisplay: PercentDisplay;
   /** The display language of VS Code, for the reset dates. */
   language: string;
   /** The English messages the webview uses, with their translations. */

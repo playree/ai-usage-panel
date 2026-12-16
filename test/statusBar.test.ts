@@ -14,37 +14,50 @@ const claudeOk = okState(
 const codexOk = okState([usageWindow({ usedPercent: 36 }), usageWindow({ ...WEEKLY, usedPercent: 15 })]);
 
 describe('statusBarText', () => {
-  it('shows the 5-hour and the weekly limit left of each provider', () => {
-    expect(statusBarText(view({ claude: claudeOk, codex: codexOk }), NOW)).toBe('Claude:[ 78% / 42% ] Codex:[ 64% / 85% ]');
+  it('shows the 5-hour and the weekly limit used of each provider by default', () => {
+    expect(statusBarText(view({ claude: claudeOk, codex: codexOk }), NOW)).toBe('Claude:[ 22% / 58% ] Codex:[ 36% / 15% ]');
+  });
+
+  it('shows the limit left when the setting asks for it', () => {
+    const both = view({ claude: claudeOk, codex: codexOk });
+    expect(statusBarText(both, NOW, undefined, undefined, 'remaining')).toBe('Claude:[ 78% / 42% ] Codex:[ 64% / 85% ]');
   });
 
   it('shows — for a value that is unknown, missing or reset and not read again', () => {
     const codex = okState([usageWindow({ usedPercent: null }), usageWindow({ ...WEEKLY, resetsAtMs: NOW - MINUTE })]);
     expect(statusBarText(view({ claude: EMPTY, codex }), NOW)).toBe('Claude:[ — / — ] Codex:[ — / — ]');
-    expect(statusBarText(view({ codex: okState([WEEKLY]) }), NOW)).toBe('Claude:[ — / — ] Codex:[ — / 42% ]');
+    expect(statusBarText(view({ codex: okState([WEEKLY]) }), NOW)).toBe('Claude:[ — / — ] Codex:[ — / 58% ]');
+    expect(statusBarText(view({ codex }), NOW, undefined, undefined, 'remaining')).toBe('Claude:[ — / — ] Codex:[ — / — ]');
   });
 
   it('marks the values older than the threshold with ~', () => {
     const stale = okState([FIVE_HOUR, WEEKLY], 'codex', { status: 'cached' });
     stale.snapshot = { ...stale.snapshot!, observedAtMs: NOW - 16 * MINUTE };
-    expect(statusBarText(view({ codex: stale }), NOW)).toBe('Claude:[ — / — ] Codex:[ ~78% / ~42% ]');
-    expect(statusBarText(view({ codex: stale }), NOW, 20 * MINUTE)).toBe('Claude:[ — / — ] Codex:[ 78% / 42% ]');
+    expect(statusBarText(view({ codex: stale }), NOW)).toBe('Claude:[ — / — ] Codex:[ ~22% / ~58% ]');
+    expect(statusBarText(view({ codex: stale }), NOW, 20 * MINUTE)).toBe('Claude:[ — / — ] Codex:[ 22% / 58% ]');
+    expect(statusBarText(view({ codex: stale }), NOW, undefined, undefined, 'remaining')).toBe('Claude:[ — / — ] Codex:[ ~78% / ~42% ]');
   });
 
-  it('does not show 100% for a window that has been reset', () => {
+  it('does not show 0% used or 100% left for a window that has been reset', () => {
     const codex = okState([usageWindow({ usedPercent: 99, resetsAtMs: NOW }), WEEKLY]);
-    expect(statusBarText(view({ codex }), NOW)).toBe('Claude:[ — / — ] Codex:[ — / 42% ]');
+    expect(statusBarText(view({ codex }), NOW)).toBe('Claude:[ — / — ] Codex:[ — / 58% ]');
+    expect(statusBarText(view({ codex }), NOW, undefined, undefined, 'remaining')).toBe('Claude:[ — / — ] Codex:[ — / 42% ]');
   });
 
   it('leaves out the providers not asked for', () => {
-    expect(statusBarText(view({ codex: codexOk }), NOW, undefined, ['codex'])).toBe('Codex:[ 64% / 85% ]');
+    expect(statusBarText(view({ codex: codexOk }), NOW, undefined, ['codex'])).toBe('Codex:[ 36% / 15% ]');
   });
 });
 
 describe('windowLine', () => {
-  it('describes the remaining percentage, the time left and the reset date', () => {
-    expect(windowLine(FIVE_HOUR, NOW, t, formatDateTime)).toBe('5-hour limit: 78% left · Resets in 2h 15m (12-14 08:15)');
-    expect(windowLine(FIVE_HOUR, NOW, tJa, formatDateTime)).toBe('5時間枠: 残り 78% · リセットまで 2時間15分 (12-14 08:15)');
+  it('describes the used percentage, the time left and the reset date', () => {
+    expect(windowLine(FIVE_HOUR, NOW, t, formatDateTime)).toBe('5-hour limit: 22% used · Resets in 2h 15m (12-14 08:15)');
+    expect(windowLine(FIVE_HOUR, NOW, tJa, formatDateTime)).toBe('5時間枠: 使用 22% · リセットまで 2時間15分 (12-14 08:15)');
+  });
+
+  it('describes the remaining percentage when the setting asks for it', () => {
+    expect(windowLine(FIVE_HOUR, NOW, t, formatDateTime, 'remaining')).toBe('5-hour limit: 78% left · Resets in 2h 15m (12-14 08:15)');
+    expect(windowLine(FIVE_HOUR, NOW, tJa, formatDateTime, 'remaining')).toBe('5時間枠: 残り 78% · リセットまで 2時間15分 (12-14 08:15)');
   });
 
   it('describes an unknown value and a reset window', () => {
@@ -64,7 +77,7 @@ describe('statusBarTooltip', () => {
         'Last updated: Not read yet',
         '---',
         '**Codex**',
-        '- 5\\-hour limit: 78% left · Resets in 2h 15m \\(12\\-14 08:15\\)\n- Weekly limit: 42% left · Resets in 3d 12h \\(12\\-17 18:00\\)',
+        '- 5\\-hour limit: 22% used · Resets in 2h 15m \\(12\\-14 08:15\\)\n- Weekly limit: 58% used · Resets in 3d 12h \\(12\\-17 18:00\\)',
         'Last updated: 1m ago',
         '$(warning) **Error**: Could not read the usage\\.',
         'The Codex CLI did not respond in time\\.',

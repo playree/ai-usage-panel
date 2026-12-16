@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import type { Provider } from '../model';
 import type { UsageManager } from '../services/usageManager';
+import type { PercentDisplay } from '../time';
 import { isWebviewMessage, type HostMessage, type NoticeAction } from './protocol';
 import { buildPanelModel } from './viewModel';
 
@@ -13,6 +14,8 @@ export type PanelActions = {
   openSettings: () => void;
   /** `aiUsagePanel.staleAfterMinutes` in milliseconds. */
   staleAfterMs: () => number;
+  /** `aiUsagePanel.percentDisplay`. */
+  percentDisplay: () => PercentDisplay;
 };
 
 /**
@@ -37,7 +40,7 @@ export class UsagePanelProvider implements vscode.WebviewViewProvider {
       if (!webviewView.visible) return;
       const message: HostMessage = {
         type: 'update',
-        model: buildPanelModel(this.manager.view, vscode.l10n.t, vscode.env.language, this.actions.staleAfterMs()),
+        model: buildPanelModel(this.manager.view, vscode.l10n.t, vscode.env.language, this.actions.staleAfterMs(), this.actions.percentDisplay()),
       };
       void webview.postMessage(message);
     };
