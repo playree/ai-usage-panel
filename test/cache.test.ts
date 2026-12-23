@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { UsageSnapshot } from '../src/model';
 import { cacheDirectory, UsageCache, type CacheFs } from '../src/services/cache';
+import { LockBusyError } from '../src/services/fileLock';
 
 describe('cacheDirectory', () => {
   it('is under LOCALAPPDATA on Windows', () => {
@@ -239,9 +240,7 @@ describe('UsageCache', () => {
     await fsPromises.mkdir(lock, { recursive: true });
     let waits = 0;
     const cache = new UsageCache(dir, { sleep: async () => void waits++ });
-    await expect(cache.write(snapshot(1000))).rejects.toMatchObject({
-      code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/),
-    });
+    await expect(cache.write(snapshot(1000))).rejects.toBeInstanceOf(LockBusyError);
     expect(waits).toBeGreaterThan(0);
     expect(await fsPromises.readdir(join(dir, 'claude.json.lock'))).toHaveLength(1);
   });

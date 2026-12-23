@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises';
 import { join } from 'node:path';
 import { errorCode } from '../../errors';
-import { FileLock, type LockWaitOptions } from '../../services/fileLock';
+import { FileLock, LockBusyError, type LockWaitOptions } from '../../services/fileLock';
 
 /** Another window held the lock for longer than the wait. */
 export class RunGuardBusyError extends Error {}
@@ -25,8 +25,7 @@ export class ClaudeRunGuard {
         return operation();
       }, options);
     } catch (error) {
-      const code = errorCode(error);
-      if (!started && (code === 'EEXIST' || code === 'ENOTEMPTY')) {
+      if (!started && error instanceof LockBusyError) {
         throw new RunGuardBusyError('another window held the lock for longer than the wait');
       }
       throw error;

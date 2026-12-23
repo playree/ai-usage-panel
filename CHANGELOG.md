@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Windows: a refresh of Claude no longer fails with `EPERM` when another window finishes reading at that moment, and when another window is still reading after the whole wait, the error says so.
 - When a CLI is not found on PATH, the message also tells you to quit VS Code completely and start it again if you have just installed the CLI: a running VS Code does not see the updated PATH.
 
 ## 0.1.1
