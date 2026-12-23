@@ -257,7 +257,17 @@ Git Bash を介すと `/usage` が実際にパスへ変わる。shell を介さ�
 ### CLI を導入した直後に「CLI が見つかりません」になる
 
 - VS Code の起動中に Codex CLI を導入したところ、拡張は「PATH に CLI が見つかりません」と表示した。導入でユーザー環境変数の PATH は更新されたが、動いている VS Code と拡張ホストは起動したときの PATH を持ち続けていた。
-- 対処は、VS Code を完全に終了して（すべてのウィンドウを閉じて）起動し直すこと。
+- 導入の後に拡張が起動し直しても（VS Code を終了しないまま、4 つのウィンドウで計 4 回）、見つからないままだった。
+- 対処は、VS Code を完全に終了して（すべてのウィンドウを閉じて）起動し直すこと。起動し直すと、設定を変えずに PATH から `codex.exe` が見つかり、値を取得できた。
+
+### 実際の拡張での確認
+
+Marketplace 版の 0.1.1 を、VS Code を起動し直してから確かめた。
+
+- Codex と Claude のどちらも PATH から exe が見つかり、取得に成功した（起動直後の取得は Codex が約 2 秒、Claude が 1〜1.5 秒）。
+- Codex の値は、Codex の `/status` の表示と一致した（5 時間枠は使用 0%、週間枠は使用 26% でリセットは 12/27 08:54 JST）。
+- 拡張ホストが停止すると（終了コード 0）、拡張が起動した `codex app-server` も終了し、残らなかった。`claude` は取得のたびに終わるので、そのときは動いていなかった。
+- Codex CLI は、拡張とは別に常駐の `codex.exe app-server … --managed-daemon` と `codex.exe app-server daemon pid-update-loop` を動かしていた。ChatGPT 拡張も自分の `codex.exe app-server` を動かす。残ったプロセスを調べるときは、親プロセスと実行パスで見分ける。
 
 ## 未検証の項目
 
