@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Windows: when another window is still reading the Claude usage after the whole wait, the error says so instead of showing `EPERM`.
+- When a CLI is not found on PATH, the message also tells you to quit VS Code completely and start it again if you have just installed the CLI: a running VS Code does not see the updated PATH.
 
 ## 0.1.1
 

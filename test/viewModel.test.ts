@@ -113,7 +113,11 @@ describe('providerNotices', () => {
   });
 
   it.each([
-    ['cliNotFound', 'The CLI was not found on PATH.', 'PATH に CLI が見つかりません。'],
+    [
+      'cliNotFound',
+      'The CLI was not found on PATH. If you have just installed it, quit VS Code completely and start it again.',
+      'PATH に CLI が見つかりません。導入した直後の場合は、VS Code を完全に終了してから起動し直してください。',
+    ],
     ['cliSettingNotRunnable', 'The file in the executablePath setting cannot be run.', '設定 executablePath のファイルを実行できません。'],
     [
       'cliScriptShim',
