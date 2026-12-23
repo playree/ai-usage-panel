@@ -36,7 +36,8 @@ let workDirectory: string;
 let harness: Harness | undefined;
 
 beforeEach(() => {
-  workDirectory = realpathSync(mkdtempSync(join(tmpdir(), 'ai-usage-panel-provider-test-')));
+  // .native also expands Windows short names (such as RUNNER~1), as the realpath of fs/promises does.
+  workDirectory = realpathSync.native(mkdtempSync(join(tmpdir(), 'ai-usage-panel-provider-test-')));
 });
 
 afterEach(async () => {
