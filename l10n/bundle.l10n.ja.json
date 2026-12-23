@@ -48,7 +48,7 @@
   "CLI unavailable": "CLI を利用できません",
   "Could not use the Claude Code CLI (claude).": "Claude Code CLI（claude）を利用できません。",
   "Could not use the Codex CLI (codex).": "Codex CLI（codex）を利用できません。",
-  "The CLI was not found on PATH.": "PATH に CLI が見つかりません。",
+  "The CLI was not found on PATH. If you have just installed it, quit VS Code completely and start it again.": "PATH に CLI が見つかりません。導入した直後の場合は、VS Code を完全に終了してから起動し直してください。",
   "The file in the executablePath setting cannot be run.": "設定 executablePath のファイルを実行できません。",
   "Only a script shim (.cmd) was found, which is not supported yet. Set executablePath to the .exe file.": "スクリプトの shim（.cmd）しか見つかりません。まだ対応していないため、executablePath に .exe のファイルを指定してください。",
   "Could not prepare a working directory outside the workspace.": "ワークスペースの外に作業ディレクトリを用意できませんでした。",

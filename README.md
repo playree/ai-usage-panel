@@ -32,6 +32,8 @@ Install the CLI and sign in on the host where AI Usage Panel runs. In Remote SSH
 2. Install the CLI of the service you use, and sign in with it in a terminal:
    - **Claude Code:** install the Claude Code CLI ([setup guide](https://code.claude.com/docs/en/setup)), run `claude` and sign in with your Claude account. The Claude Code extension for VS Code alone is not enough: the extension needs the `claude` command.
    - **Codex:** install the Codex CLI ([guide](https://learn.chatgpt.com/docs/codex/cli)) and run `codex login` to sign in with ChatGPT.
+
+   If VS Code was open while you installed the CLI, quit VS Code completely and start it again: a running VS Code does not see the updated PATH.
 3. If the CLI is not on the extension host's PATH, set its absolute path in `aiUsagePanel.claude.executablePath` or `aiUsagePanel.codex.executablePath`. Use User settings for a local host and Remote settings for a remote host.
 4. Open the panel. If a value cannot be read, its card says why:
    - the CLI was not found,

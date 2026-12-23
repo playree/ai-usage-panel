@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- When a CLI is not found on PATH, the message also tells you to quit VS Code completely and start it again if you have just installed the CLI: a running VS Code does not see the updated PATH.
+
 ## 0.1.1
 
 - The percentages show how much of each limit is used by default, such as `Claude:[ 22% / 58% ]` and `22% used`, and the bars of the panel grow with it. The colour of the bars is unchanged. Set `aiUsagePanel.percentDisplay` to `remaining` to show how much is left, as before.
