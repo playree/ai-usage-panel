@@ -22,8 +22,8 @@ export type ExecutableLookup = {
 /**
  * - `found`: start this file directly (without a shell).
  * - `notFound`: no CLI where it was looked for (the setting, or else PATH).
- * - `unsupportedShim`: on Windows, only a script shim of npm (such as `codex.cmd`) was found. Starting one needs a shell,
- *   which is not used until the way to start it is verified (AIUP-13).
+ * - `unsupportedShim`: on Windows, only a script shim of npm (such as `codex.cmd`) was found. It cannot be started without
+ *   a shell (EINVAL), and no shell is used: Git Bash turns `/usage` into a path (see docs/verification.md).
  *
  * `ignoredSetting` is set when the setting was not empty but not an absolute path, so PATH was used instead.
  */
