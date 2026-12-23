@@ -41,7 +41,8 @@ let root: string;
 const harnesses: Harness[] = [];
 
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), 'ai-usage-panel-claude-test-')));
+  // .native also expands Windows short names (such as RUNNER~1), as the realpath of fs/promises does.
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'ai-usage-panel-claude-test-')));
 });
 
 afterEach(async () => {

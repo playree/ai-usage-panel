@@ -9,7 +9,8 @@ let workspace: string;
 let temporaryRoot: string;
 
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), 'ai-usage-panel-workdir-test-')));
+  // .native also expands Windows short names (such as RUNNER~1), as the realpath of fs/promises does.
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'ai-usage-panel-workdir-test-')));
   workspace = join(root, 'workspace');
   temporaryRoot = join(root, 'temp');
   mkdirSync(workspace);
