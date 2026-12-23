@@ -35,7 +35,7 @@ const STALE_LOCK_MS = 10 * 60 * 1000;
 const STALE_CONFIRM_MS = 3 * 60 * 1000;
 
 export type LockWaitOptions = {
-  /** How long to wait for another holder before failing with its error (EEXIST or ENOTEMPTY). */
+  /** How long to wait for another holder before failing with LockBusyError. */
   maxWaitMs?: number;
   /**
    * Whether maxWaitMs applies to each holder: the wait starts again when the lock passes to another holder, so that
@@ -45,6 +45,14 @@ export type LockWaitOptions = {
   /** Checked between attempts: when it returns true, the wait ends with LockWaitCancelledError. */
   cancelled?: () => boolean;
 };
+
+/**
+ * Another holder kept the lock for the whole wait. The error of the last attempt is the cause: its code depends on the
+ * platform (EEXIST or ENOTEMPTY, but EPERM on Windows).
+ */
+export class LockBusyError extends Error {
+  readonly code = 'LOCKED';
+}
 
 /** The wait for the lock was cancelled before the lock was taken. */
 export class LockWaitCancelledError extends Error {}
@@ -122,13 +130,13 @@ export class FileLock {
           const busy = code === 'EEXIST' || code === 'ENOTEMPTY' || this.isRetryableWindowsError(code);
           if (!busy) throw error;
           if (options.cancelled?.() === true) throw new LockWaitCancelledError('the wait for the lock was cancelled');
-          if (options.waitForEachHolder !== true && waits >= maxRetries) throw error;
+          if (options.waitForEachHolder !== true && waits >= maxRetries) throw await this.waitError(lock, error);
           const currentHolder = await this.clearAbandonedLock(lock);
           if (options.waitForEachHolder === true && currentHolder !== null && currentHolder !== lastHolder) {
             lastHolder = currentHolder;
             waits = 0;
           }
-          if (waits >= maxRetries) throw error;
+          if (waits >= maxRetries) throw await this.waitError(lock, error);
           waits++;
           await this.sleep(LOCK_RETRY_DELAY_MS);
         }
@@ -170,6 +178,18 @@ export class FileLock {
     }
     // An empty lock left here does not block the next writer: clearAbandonedLock removes it.
     await this.removeEmptyDirectory(directory).catch(() => undefined);
+  }
+
+  /**
+   * The error for a wait that ran out. On Windows, the code of a failed rename does not tell a lock in use from a
+   * directory that cannot be renamed (such as missing permissions), so look for the holder.
+   */
+  private async waitError(lock: string, error: unknown): Promise<unknown> {
+    if (this.isRetryableWindowsError(errorCode(error))) {
+      const owners = await this.fs.readdir(lock).catch(() => []);
+      if (owners.length === 0) return error;
+    }
+    return new LockBusyError('another holder kept the lock for the whole wait', { cause: error });
   }
 
   /** Removes the lock if its holder is gone. Returns the holder that still has it, if there is one. */

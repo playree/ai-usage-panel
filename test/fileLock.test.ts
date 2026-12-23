@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { errorCode } from '../src/errors';
-import { FileLock, LockWaitCancelledError, type LockFs } from '../src/services/fileLock';
+import { FileLock, LockBusyError, LockWaitCancelledError, type LockFs } from '../src/services/fileLock';
 
 let dir: string;
 let target: string;
@@ -24,6 +24,21 @@ afterEach(() => {
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 /** A fresh legacy lock with this process's PID. */
 const holder = (): string => `${process.pid}-${randomUUID()}`;
+
+/** The real file system, with the error that the platform gives when a rename finds a lock in use. */
+function fsOf(platform: 'linux' | 'win32'): LockFs {
+  return {
+    ...fs,
+    rename: async (from, to) => {
+      try {
+        await fs.rename(from, to);
+      } catch (error) {
+        if (to !== lock || !['EEXIST', 'ENOTEMPTY', 'EPERM'].includes(errorCode(error) ?? '')) throw error;
+        throw Object.assign(new Error('Lock in use'), { code: platform === 'win32' ? 'EPERM' : 'ENOTEMPTY' });
+      }
+    },
+  };
+}
 
 /**
  * Takes the lock, then holds it with a series of holders, each for holdMs, and releases it. Resolves once the lock is
@@ -56,7 +71,7 @@ describe('FileLock', () => {
   it('gives up after maxWaitMs while one holder keeps the lock', async () => {
     const { released } = await holdInTurn(1, 600);
     await expect(new FileLock(fs).run(target, async () => 'ran', { maxWaitMs: 200 }))
-      .rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/) });
+      .rejects.toBeInstanceOf(LockBusyError);
     await released;
   });
 
@@ -68,14 +83,15 @@ describe('FileLock', () => {
 
   it('does not wait longer than maxWaitMs in all without waitForEachHolder', async () => {
     const { released } = await holdInTurn(4, 150);
-    await expect(new FileLock(fs).run(target, async () => 'ran', { maxWaitMs: 300 })).rejects.toThrow();
+    await expect(new FileLock(fs).run(target, async () => 'ran', { maxWaitMs: 300 }))
+      .rejects.toBeInstanceOf(LockBusyError);
     await released;
   });
 
   it('gives up after maxWaitMs for one holder with waitForEachHolder', async () => {
     const { released } = await holdInTurn(2, 600);
     await expect(new FileLock(fs).run(target, async () => 'ran', { maxWaitMs: 200, waitForEachHolder: true }))
-      .rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/) });
+      .rejects.toBeInstanceOf(LockBusyError);
     await released;
   });
 
@@ -120,14 +136,14 @@ describe('FileLock', () => {
       await fs.mkdir(owner, { recursive: true });
       await fs.utimes(owner, new Date(elevenMinutesAgo()), new Date(elevenMinutesAgo()));
       await expect(lockWithClock().run(target, async () => 'ran', { maxWaitMs: 500 }))
-        .rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/) });
+        .rejects.toBeInstanceOf(LockBusyError);
     });
 
     it('is not taken over before 3 minutes', async () => {
       const owner = join(lock, `${otherHolder()}-${elevenMinutesAgo()}-0`);
       await fs.mkdir(owner, { recursive: true });
       await expect(lockWithClock().run(target, async () => 'ran', { maxWaitMs: 100 }))
-        .rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/) });
+        .rejects.toBeInstanceOf(LockBusyError);
     });
 
     it('does not reset the wait budget when the same holder renews', async () => {
@@ -143,7 +159,7 @@ describe('FileLock', () => {
       await expect(lockWithClock(heartbeat).run(target, async () => 'ran', {
         maxWaitMs: 150, waitForEachHolder: true, cancelled: () => renewals > 3,
       }))
-        .rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/) });
+        .rejects.toBeInstanceOf(LockBusyError);
       expect(renewals).toBe(3);
     });
 
@@ -154,7 +170,7 @@ describe('FileLock', () => {
       await fs.mkdir(owner, { recursive: true });
       let renewedDuringRemoval = false;
       const lockFs = {
-        ...fs,
+        ...fsOf(platform),
         rmdir: async (directory: string) => {
           if (directory === owner && !renewedDuringRemoval) {
             await fs.rename(owner, join(lock, renewed));
@@ -166,7 +182,7 @@ describe('FileLock', () => {
       };
       const contender = lockWithClock(async () => undefined, lockFs, platform);
       await expect(contender.run(target, async () => 'ran', { maxWaitMs: 500 }))
-        .rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTEMPTY|EEXIST|EPERM|EACCES|EBUSY)$/) });
+        .rejects.toBeInstanceOf(LockBusyError);
       expect(renewedDuringRemoval).toBe(true);
       expect(await fs.readdir(lock)).toEqual([renewed]);
     });
@@ -176,7 +192,7 @@ describe('FileLock', () => {
         const wallClock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 11 * 60_000);
         try {
           await expect(lockWithClock().run(target, async () => 'ran', { maxWaitMs: 500 }))
-            .rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/) });
+            .rejects.toBeInstanceOf(LockBusyError);
         } finally {
           wallClock.mockRestore();
         }
@@ -188,8 +204,27 @@ describe('FileLock', () => {
   it('keeps waiting for a lock updated recently by a running holder', async () => {
     await fs.mkdir(join(lock, `${process.ppid}-${randomUUID()}`), { recursive: true });
     await expect(new FileLock(fs).run(target, async () => 'ran', { maxWaitMs: 200 }))
-      .rejects.toMatchObject({ code: expect.stringMatching(/^(ENOTEMPTY|EEXIST)$/) });
+      .rejects.toBeInstanceOf(LockBusyError);
   });
+
+  it.each([
+    ['linux', 'ENOTEMPTY', false], ['linux', 'ENOTEMPTY', true], ['win32', 'EPERM', false], ['win32', 'EPERM', true],
+  ] as const)('reports a lock in use on %s (%s, waitForEachHolder: %s)', async (platform, code, waitForEachHolder) => {
+    await fs.mkdir(join(lock, `${process.ppid}-${randomUUID()}`), { recursive: true });
+    const contender = new FileLock(fsOf(platform), platform, async () => undefined);
+    await expect(contender.run(target, async () => 'ran', { maxWaitMs: 200, waitForEachHolder }))
+      .rejects.toMatchObject({ constructor: LockBusyError, code: 'LOCKED', cause: { code } });
+  });
+
+  it.each([false, true])(
+    'keeps the error of a rename that fails on Windows without a holder (waitForEachHolder: %s)',
+    async (waitForEachHolder) => {
+      const denied = Object.assign(new Error('Permission denied'), { code: 'EPERM' });
+      const lockFs: LockFs = { ...fs, rename: async () => Promise.reject(denied) };
+      const contender = new FileLock(lockFs, 'win32', async () => undefined);
+      await expect(contender.run(target, async () => 'ran', { maxWaitMs: 200, waitForEachHolder })).rejects.toBe(denied);
+    },
+  );
 
   it('dates its own lock from when it was taken, not from when the wait began', async () => {
     let heartbeatAtMs = 0;
