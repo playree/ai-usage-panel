@@ -198,7 +198,9 @@ export class FileLock {
     try {
       owners = await this.fs.readdir(lock);
     } catch (error) {
-      if (errorCode(error) !== 'ENOENT') throw error;
+      // On Windows, a lock that its holder is just removing cannot be read for a moment: keep waiting.
+      const code = errorCode(error);
+      if (code !== 'ENOENT' && !this.isRetryableWindowsError(code)) throw error;
       return null;
     }
     if (owners.length === 1) {

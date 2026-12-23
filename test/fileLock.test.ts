@@ -226,6 +226,25 @@ describe('FileLock', () => {
     },
   );
 
+  it('keeps waiting on Windows when the lock cannot be read while its holder removes it', async () => {
+    const owner = join(lock, `${process.ppid}-${randomUUID()}`);
+    await fs.mkdir(owner, { recursive: true });
+    let failedReads = 0;
+    const lockFs: LockFs = {
+      ...fsOf('win32'),
+      readdir: async () => {
+        failedReads++;
+        throw Object.assign(new Error('Delete pending'), { code: 'EPERM' });
+      },
+    };
+    const release = async (): Promise<void> => {
+      await fs.rmdir(owner);
+      await fs.rmdir(lock);
+    };
+    expect(await new FileLock(lockFs, 'win32', release).run(target, async () => 'ran', { maxWaitMs: 200 })).toBe('ran');
+    expect(failedReads).toBe(1);
+  });
+
   it('dates its own lock from when it was taken, not from when the wait began', async () => {
     let heartbeatAtMs = 0;
     const startedAt = Date.now();
