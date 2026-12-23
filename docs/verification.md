@@ -1,6 +1,6 @@
 # 技術検証（Phase 0）の結果
 
-AIUP-2。公式の仕組みだけで Claude Code と Codex の利用枠を取得できるかを、実装の前に実機で確かめた記録。検証日は 2026-12-14。
+AIUP-2。公式の仕組みだけで Claude Code と Codex の利用枠を取得できるかを、実装の前に実機で確かめた記録。検証日は 2026-12-14（Linux）。Windows は AIUP-13 で 2026-12-23 に検証した（[Windows（AIUP-13）](#windowsaiup-13)）。
 
 ## 結論
 
@@ -14,7 +14,8 @@ AIUP-2。公式の仕組みだけで Claude Code と Codex の利用枠を取得
 | Claude: StatusLine で利用枠が減らないか | 減らない（コマンドは 3 回実行されたが、API の要求はプロンプトの 1 回だけ） |
 | Claude: `claude -p /usage` で取得できるか | **取得できる。** stream-json の `usage_report.rate_limits` に構造化された値が入る。パネルを使っていても拡張から取得できる |
 | Claude: `/usage` で利用枠が減らないか | 検証した Linux と CLI バージョンでは減らなかった（`num_turns: 0`・`total_cost_usd: 0`）。定期実行の採用条件は後述 |
-| Windows・macOS | **未検証**（今回は Linux だけを検証する方針。Windows は別チケットで行う） |
+| Windows | どちらも exe を shell を介さずに起動すれば取得できる（AIUP-13。[Windows](#windowsaiup-13)） |
+| macOS | **未検証** |
 
 ## 環境
 
@@ -192,15 +193,80 @@ claude -p /usage --output-format stream-json --verbose --no-session-persistence 
 - **transcript の JSONL:** パネルで `/usage` を実行すると、その結果が `~/.claude/projects` の会話ファイルに残る。会話のファイルは読まない方針なので採らない。
 - **StatusLine を書き出す記事（2026-05-30）:** こちらの StatusLine 方式と同じで、記事自身も、パネルは statusLine を描画しないとしている。
 
+## Windows（AIUP-13）
+
+検証日は 2026-12-23。
+
+### 環境
+
+| 項目 | 値 |
+| --- | --- |
+| OS | Windows 11 Pro 10.0.26300（x64） |
+| VS Code | 1.151.1（x64） |
+| AI Usage Panel | 0.1.1 |
+| Claude Code | 2.1.357。ネイティブ版 `%USERPROFILE%\.local\bin\claude.exe` |
+| Codex CLI | codex-cli 0.180.0。ネイティブ版 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`（`bin` は `%USERPROFILE%\.codex\packages\standalone\current\bin` へのジャンクション） |
+| npm 版（比較用） | `@anthropic-ai/claude-code` 2.1.357、`@openai/codex` 0.180.0。一時フォルダーに `npm install -g --prefix` で入れた |
+| Node.js（検証用スクリプトの実行） | v24.21.0 |
+
+### 結論
+
+- **`claude.exe`・`codex.exe` の絶対パスを `shell: false` で起動する。** 拡張の今の実装（PATH から `<command>.exe` を探して直接起動する）のままでよい。
+- npm 版でも、パッケージに同梱の exe を直接起動すれば同じように動く。npm 版の利用者は `aiUsagePanel.<provider>.executablePath` にその exe を指定できる。
+- npm の shim（`.cmd`）は `shell: false` では起動できない（`EINVAL`）。
+
+### `codex app-server` の起動方法
+
+それぞれの方法で起動し、`initialize`・`account/read`・`account/rateLimits/read` を送った。
+
+| 起動方法 | 結果 | app-server までの子孫プロセス |
+| --- | --- | --- |
+| ネイティブ版の exe、`shell: false` | 取得できる | なし（直接起動） |
+| npm 版の `codex.cmd`、`shell: false` | **起動できない**（`spawn` が `EINVAL` を投げる） | — |
+| npm 版の `codex.cmd`、`shell: true` | 取得できる。Node.js が引数を渡すことへの警告（DEP0190）を出す | `node.exe` → `codex.exe`（起動した `cmd.exe` の下） |
+| npm 版の `bin/codex.js` を `node` で起動 | 取得できる | `codex.exe`（起動した `node.exe` の下） |
+| npm 版に同梱の `codex.exe`、`shell: false` | 取得できる | なし（直接起動） |
+
+- npm 版に同梱の exe は `node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe` にあった。この場所は公開された仕様ではない。
+- 停止は「stdin を閉じて `kill`（拡張と同じ）」「stdin を閉じるだけ」「`kill` だけ」の 3 通りを試した。起動できた 4 つの方法のどれでも、約 1.5 秒後に子孫プロセスは残っていなかった。stdin を閉じるだけのときは終了コード 0 で終わった。
+- 既存の ChatGPT ログインのまま、5 時間枠（`windowDurationMins: 300`）と週間枠（10080）が取れた。応答のキーと値の型は Linux のサンプルと同じだったので、サンプルは追加していない。
+- 使用率 0% の 5 時間枠の `resetsAt` は、読むたびに「読んだ時刻の 5 時間後」へ動いた。5 回の読み取りで使用率は変わらなかった（5 時間枠 0%、週間枠 26%）。
+- 読み取り中に、Linux では届かなかった通知 `skills/changed` が届いた。拡張は `account/rateLimits/updated` 以外の通知を無視する。
+
+### `claude -p /usage` の起動方法
+
+| 起動方法 | 結果 |
+| --- | --- |
+| ネイティブ版の exe、`shell: false`（2 回） | 取得できる。`local_command: "usage"`・`num_turns: 0`・`total_cost_usd: 0`・`duration_api_ms: 0` |
+| npm 版に同梱の `bin/claude.exe`、`shell: false` | 同上 |
+
+- 応答（assistant メッセージと result）のキーと値の型は Linux のサンプルと同じだった。実行は約 1 秒。
+- 正常に終わったときも、途中で `kill` したときも、子プロセスは残らなかった。
+
+shell を介す方法は、本物の `claude` では試していない（`/usage` が変換されると、プロンプトとして送られて利用枠を消費するため）。代わりに、引数を表示するだけのダミーの shim で `/usage` がどう渡るかを確かめた。
+
+| 起動方法 | 渡った引数 |
+| --- | --- |
+| `.cmd`、`shell: false` | 起動できない（`EINVAL`） |
+| `.cmd`、`shell: true`（`cmd.exe`） | `/usage` のまま。空白を含むパスは、引用符で囲まないと起動できない |
+| Git Bash から sh の shim | **`C:/Program Files/Git/usage` に変わる** |
+| Git Bash から sh の shim、`MSYS_NO_PATHCONV=1` | `/usage` のまま |
+
+Git Bash を介すと `/usage` が実際にパスへ変わる。shell を介さない方針を続ける。
+
+### CLI を導入した直後に「CLI が見つかりません」になる
+
+- VS Code の起動中に Codex CLI を導入したところ、拡張は「PATH に CLI が見つかりません」と表示した。導入でユーザー環境変数の PATH は更新されたが、動いている VS Code と拡張ホストは起動したときの PATH を持ち続けていた。
+- 対処は、VS Code を完全に終了して（すべてのウィンドウを閉じて）起動し直すこと。
+
 ## 未検証の項目
 
 | 項目 | 理由・扱い |
 | --- | --- |
-| Windows の StatusLine のコマンド形式（Git Bash 経由・PowerShell 経由） | 今回は Linux だけの方針。別チケットで検証する。ドキュメントでは、Git Bash があれば Git Bash、なければ PowerShell で実行され、パスは `/` 区切りで書く必要がある |
-| Windows での `codex app-server` の spawn（npm の shim `codex.cmd` と exe） | 同上 |
-| Windows での `claude -p /usage` の spawn と結果 | 同上 |
+| Windows の StatusLine のコマンド形式 | 取得元に StatusLine を使わないので検証しない |
+| Windows で、stdin が閉じても終わらない app-server を npm の shim 経由で止めた場合 | 再現できていない。拡張は shim を起動しないので影響しない |
 | `/usage` の `limits` に `session`・`weekly_all` 以外の `kind` が入る場合（モデル別の週間枠など） | このアカウントでは 2 種類だけだった |
-| macOS | 同上 |
+| macOS | 検証する環境がない |
 | `account/rateLimits/updated` の実際の形 | 読み取りだけでは届かない。Codex で作業中に届くと考えられる |
 | 複数バケット・`windowDurationMins` が 300・10080 以外の応答 | このアカウントでは `codex` バケットだけだった |
 
