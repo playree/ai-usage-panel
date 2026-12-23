@@ -32,6 +32,8 @@ CLI のインストールとログインは、AI Usage Panel が動作するホ�
 2. 使っているサービスの CLI をインストールし、ターミナルでログインします。
    - **Claude Code:** Claude Code CLI をインストールし（[セットアップ手順](https://code.claude.com/docs/en/setup)）、`claude` を起動して Claude のアカウントでログインします。VS Code の Claude Code 拡張だけでは取得できません（拡張は `claude` コマンドを使います）。
    - **Codex:** Codex CLI をインストールし（[手順](https://learn.chatgpt.com/docs/codex/cli)）、`codex login` を実行して ChatGPT でログインします。
+
+   CLI のインストール中に VS Code を開いていたときは、VS Code を完全に終了してから起動し直します。起動中の VS Code には、更新された PATH が反映されません。
 3. 拡張が動作するホストの PATH に CLI がないときは、`aiUsagePanel.claude.executablePath` か `aiUsagePanel.codex.executablePath` に絶対パスを設定します。ローカル側で動作する場合はユーザー設定、リモート側で動作する場合はリモート設定を使います。
 4. パネルを開きます。値を取得できないときは、その理由をカードに表示します。
    - CLI が見つからない
