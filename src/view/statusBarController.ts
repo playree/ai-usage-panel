@@ -1,8 +1,7 @@
 import * as vscode from 'vscode';
-import { PROVIDERS } from '../model';
 import type { UsageManager } from '../services/usageManager';
 import { dateTimeFormatter, type PercentDisplay } from '../time';
-import { nextTextChangeMs, refreshingIcon, refreshLink, statusBarText, statusBarTooltip } from './statusBar';
+import { enabledProviders, nextTextChangeMs, refreshingIcon, refreshLink, statusBarText, statusBarTooltip } from './statusBar';
 
 const MINUTE_MS = 60_000;
 export const STATUS_BAR_ENABLED = 'statusBar.enabled';
@@ -68,7 +67,7 @@ export class StatusBarController implements vscode.Disposable {
   private update(): void {
     if (!this.enabled) return;
     const view = this.manager.view;
-    const providers = PROVIDERS.filter((provider) => view.enabled[provider]);
+    const providers = enabledProviders(view);
     this.stopTimer();
     if (providers.length === 0) {
       this.item.hide();

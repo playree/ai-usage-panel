@@ -44,6 +44,12 @@ describe('statusBarText', () => {
     expect(statusBarText(view({ codex }), NOW, undefined, undefined, 'remaining')).toBe('Claude:[ — / — ] Codex:[ — / 42% ]');
   });
 
+  it('shows the limits of the Gemini models for Antigravity', () => {
+    const other = usageWindow({ id: 'antigravity:3p-5h', bucket: { id: '3p', name: 'Claude and GPT models' }, usedPercent: 90 });
+    const antigravity = okState([other, usageWindow({ usedPercent: 12 }), usageWindow({ ...WEEKLY, usedPercent: 34 })], 'antigravity');
+    expect(statusBarText(view({ antigravity }), NOW, undefined, ['antigravity'])).toBe('Antigravity:[ 12% / 34% ]');
+  });
+
   it('leaves out the providers not asked for', () => {
     expect(statusBarText(view({ codex: codexOk }), NOW, undefined, ['codex'])).toBe('Codex:[ 36% / 15% ]');
   });

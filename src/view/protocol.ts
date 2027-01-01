@@ -12,7 +12,7 @@ export type NoticeKind = 'stopped' | 'notConfigured' | 'unauthenticated' | 'unsu
 /**
  * What a button of a notice does. The webview sends only these names: the extension host does the rest (the URL to
  * open and the setting to show are its own), so the webview cannot make it open or run anything else.
- * - `refresh`: refresh this provider now (a verified Claude refresh resumes its automatic refresh).
+ * - `refresh`: refresh this provider now (a verified refresh resumes an automatic refresh that was stopped).
  * - `install`: open the installation guide of the provider's CLI in the browser.
  * - `executablePath`: open the setting `aiUsagePanel.<provider>.executablePath`.
  * - `diagnostics`: open the output channel.
@@ -41,7 +41,7 @@ export type WelcomeAction = 'openSettings' | 'refreshAll';
 /**
  * Shown above the cards (or in their place):
  * - `setup`: no CLI of a provider that is on can be used yet, typically at the first start.
- * - `noneEnabled`: both providers are turned off in the settings: no card is shown.
+ * - `noneEnabled`: every provider is turned off in the settings: no card is shown.
  * - `notRead`: the usage is read only on demand and has never been read.
  */
 export type WelcomeModel = {

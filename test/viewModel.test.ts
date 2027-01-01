@@ -71,6 +71,17 @@ describe('providerNotices', () => {
     ['codex', notice({ status: 'unauthenticated' }), 'Not signed in', 'codex login', ['refresh', 'diagnostics']],
     ['claude', notice({ status: 'unsupported' }), 'No usage limits', null, ['refresh', 'diagnostics']],
     ['codex', notice({ status: 'unsupported' }), 'No usage limits', 'codex login', ['refresh', 'diagnostics']],
+    ['antigravity', notice({ status: 'notConfigured', issue: 'cliNotFound' }), 'CLI not found', null, ['install', 'executablePath', 'refresh', 'diagnostics']],
+    ['antigravity', notice({ status: 'notConfigured', issue: 'cliStart' }), 'CLI unavailable', null, ['refresh', 'diagnostics']],
+    ['antigravity', notice({ status: 'unauthenticated' }), 'Not signed in', 'agy login', ['refresh', 'diagnostics']],
+    ['antigravity', notice({ status: 'error', issue: 'antigravityReadFailed' }), 'Error', null, ['refresh', 'diagnostics']],
+    [
+      'antigravity',
+      notice({ status: 'unsupported', issue: 'antigravityUnsupportedVersion' }),
+      'Unsupported CLI version',
+      'agy update',
+      ['install', 'refresh', 'diagnostics'],
+    ],
     [
       'claude',
       notice({ status: 'unsupported', issue: 'claudeUnsupportedVersion' }),
@@ -219,10 +230,22 @@ describe('buildPanelModel', () => {
     expect(model.welcome).toBeNull();
   });
 
-  it('shows no card and a button to the settings when both providers are turned off', () => {
+  it('shows no card and a button to the settings when every provider is turned off', () => {
     const model = buildPanelModel(view({}, {}, { claude: false, codex: false }), tJa, 'ja');
     expect(model.cards).toEqual([]);
     expect(model.welcome).toMatchObject({ kind: 'noneEnabled', button: { action: 'openSettings', label: '設定を開く' } });
+  });
+
+  it('shows the card of Antigravity when it is turned on, with the limits of the other models on their own rows', () => {
+    const other = usageWindow({ id: 'antigravity:3p-5h', bucket: { id: '3p', name: 'Claude and GPT models' } });
+    const antigravity = okState([FIVE_HOUR, WEEKLY, other], 'antigravity');
+    const model = buildPanelModel(view({ antigravity }, {}, { antigravity: true }), t, 'en');
+    expect(model.cards.map((card) => card.title)).toEqual(['Claude', 'Codex', 'Antigravity']);
+    expect(model.cards[2].windows.map(({ label }) => label)).toEqual([
+      '5-hour limit',
+      'Weekly limit',
+      'Claude and GPT models · 5-hour limit',
+    ]);
   });
 
   it('shows the setup welcome above the cards while no CLI of a provider that is on can be used', () => {

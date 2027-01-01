@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-Claude Code と Codex の利用枠（5 時間枠・週間枠）の使用量とリセットまでの時間を、VS Code のステータスバーとサイドバーのパネルに表示する拡張機能です。
+Claude Code と Codex の利用枠（5 時間枠・週間枠）の使用量とリセットまでの時間を、VS Code のステータスバーとサイドバーのパネルに表示する拡張機能です。設定でオンにすると、[Google Antigravity](#google-antigravity) の利用枠も表示します。
 
 ![サイドバーの AI Usage Panel とステータスバーの使用量](images/screenshot.ja.png)
 
@@ -15,17 +15,17 @@ Claude Code と Codex の利用枠（5 時間枠・週間枠）の使用量と�
   - ツールチップには、各枠のリセット日時と残り時間を表示します。取得した時刻とエラーも表示します。
   - ツールチップのリンクから、有効なサービスをすべて更新できます。
   - クリックするとパネルを開きます。
-- **パネル**（Activity Bar の AI Usage Panel）: Claude と Codex のカードを表示します。
+- **パネル**（Activity Bar の AI Usage Panel）: 有効なサービスのカードを表示します（既定は Claude と Codex）。
   - 各カードには、5 時間枠と週間枠の使用量（`使用 22%` など）とバーを表示します。リセットまでの時間（リセット日時はツールチップ）と最終取得の時刻も表示します。
   - バーは表示するパーセントの分だけ伸びます。表示上の使用量が 50% までは緑、80% までは黄、80% を超えると赤になります（残量 50% 以上・20% 以上・20% 未満）。
-  - モデルごとの週間枠などのその他の枠は、別の行に表示します。主な枠と合算はしません。
+  - モデルごとの週間枠や、Antigravity の Claude / GPT の枠などのその他の枠は、別の行に表示します。主な枠と合算はしません。
   - パネルの表示中は、利用状況を取得し直さずに、手元で 1 秒ごとに時間を更新します。
-  - 次の状態は、色だけでなく文字で区別して表示します: CLI を利用できない（未導入など）・未ログイン・利用枠のないログイン・エラー・Claude の自動更新の停止。カードごとにすべきことを、インストール手順・パスの設定・更新・ログのボタンとともに案内します。
+  - 次の状態は、色だけでなく文字で区別して表示します: CLI を利用できない（未導入など）・未ログイン・利用枠のないログイン・エラー・自動更新の停止。カードごとにすべきことを、インストール手順・パスの設定・更新・ログのボタンとともに案内します。
   - タイトルバーに更新と設定のボタンがあります。
 
 ## はじめに
 
-どちらか一方以上のサービスの CLI と、利用枠のあるプランでのログインが必要です。Claude Code は Claude のサブスクリプション（Pro・Max など）、Codex は Codex を含む ChatGPT のプランです。
+どちらか一方以上のサービスの CLI と、利用枠のあるプランでのログインが必要です。Claude Code は Claude のサブスクリプション（Pro・Max など）、Codex は Codex を含む ChatGPT のプランです。Google Antigravity を使うときは、[Google Antigravity](#google-antigravity) も参照してください。
 
 CLI のインストールとログインは、AI Usage Panel が動作するホストで行います。Remote SSH・WSL・Dev Containers では、リモート側に拡張がインストールされていれば、VS Code はそちらでの実行を優先します。
 
@@ -44,7 +44,7 @@ CLI のインストールとログインは、AI Usage Panel が動作するホ�
 
    **AI Usage Panel: 診断ログを開く** でログを確認できます。
 
-Claude や ChatGPT のデスクトップアプリのログインは使いません。CLI のログインだけを使います。
+各サービスのデスクトップアプリのログインは使いません。CLI のログインだけを使います。
 
 ## 利用枠の取得方法
 
@@ -72,19 +72,48 @@ Claude や ChatGPT のデスクトップアプリのログインは使いませ�
 - 拡張がバックグラウンドで起動します。`manual` のときは、取得するたびに終了させます。`auto` のときは、VS Code を開いている間は動かしたままにします。
 - 利用枠があるのは ChatGPT でのログインだけです。未ログインや API キーでのログインのときは、その旨を表示します。
 
+### Google Antigravity
+
+既定ではオフです。オンにするまで、拡張は `agy` を起動しません。
+
+**オンにする前に確認してください。**
+
+- **規約:** 他のアプリが Antigravity CLI を使って利用枠を定期的に読み取ることを、Google が認めているかは明確ではありません。Google が公開している規約は公式 CLI の非対話の実行を認めていますが、Google のフォーラムには `/usage` の利用はサポート対象外という回答もあります。自分に適用される[規約](https://antigravity.google/terms)を確認し、自分の判断でオンにしてください。
+- **MCP サーバー:** `agy usage` を実行すると、CLI は Antigravity に設定した MCP サーバーも起動します。CLI には、これを 1 回の実行だけ止める方法がありません。止めたいときは、`agy mcp disable <名前>` でそのサーバーを無効にします（Antigravity 全体に効きます）。
+
+使い方:
+
+1. Antigravity CLI（バージョン 1.6.7 以降）をインストールし（[手順](https://antigravity.google/docs/install?tab=cli)）、`agy login` を実行して Google アカウントでログインします。
+2. 設定で `aiUsagePanel.antigravity.enabled` をオンにします。
+3. 更新します。
+
+取得方法:
+
+- 公式の Antigravity CLI から、ログイン済みの認証のまま取得します。拡張がバックグラウンドで `agy usage --json` を実行します。プロンプトは送りません。
+- 拡張は shell を介さず、ワークスペースの外のフォルダーから実行します。この実行では CLI の自動更新を止めます。
+- `auto` のときも、最後の取得から 5 分以内には自動で取得しません。失敗した取得と、同じマシンの別のウィンドウでの取得も数えます。手動での更新は、いつでも取得します。
+- 拡張は実行後に、`usage` コマンドの結果であり、ターン数とトークン数がともに 0 だったことを出力から確かめます。確認できなければ、いずれかのウィンドウで手動で更新して確認できるまで、すべてのウィンドウで Antigravity の自動更新を止めます。
+
+表示:
+
+- ステータスバーには、Gemini のモデルの枠を `Antigravity:[ 12% / 34% ]` のように表示します。Claude / GPT のモデルの枠は、パネルとツールチップの別の行に表示します。
+- CLI が返さない枠は `—` と表示します。週間枠だけのプランでは、5 時間枠が `—` になります。
+- Gemini API キーには、この利用枠がありません。
+
 ## 制約
 
 - Claude の `/usage` の構造化出力には公開仕様がありません。Codex は `app-server` コマンドを experimental と表示しており、[`account/rateLimits/read` メソッドとその応答形式](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt)は公式ドキュメントに掲載されています。
+- `agy usage --json` の出力の形には公開仕様がありません。Antigravity は Linux だけで動作を確認しています。Windows と macOS では未確認です。
 - CLI の更新で利用枠を取得できなくなることがあります。分からない値は推測せず、不明と表示します。
-- CLI が必要です。Claude や ChatGPT をデスクトップアプリだけで使う場合と、API キーでの利用（この利用枠がありません）には対応していません。
-- Claude Code CLI はバージョン 2.1.346 以降が必要です。
-- Windows では、今のところ `claude.exe` と `codex.exe` だけに対応しています（`claude.cmd` などのスクリプトの shim や、npm の shim の `codex.cmd` には対応していません）。
+- CLI が必要です。各サービスをデスクトップアプリだけで使う場合と、API キーでの利用（この利用枠がありません）には対応していません。
+- Claude Code CLI はバージョン 2.1.346 以降、Antigravity CLI はバージョン 1.6.7 以降が必要です。
+- Windows では、今のところ `claude.exe`・`codex.exe`・`agy.exe` だけに対応しています（`claude.cmd` などのスクリプトの shim や、npm の shim の `codex.cmd` には対応していません）。
 
 ## プライバシー
 
 - 拡張自体は外部サーバーに接続せず、テレメトリーも送信しません。やり取りするのは、拡張と同じホストで動作する CLI だけです。
 - 認証トークンを読みません。CLI が自身のログインを使います。
-- Codex の取得ではアカウントと利用枠の情報を読み取り、推論は要求しません。Claude の取得では `/usage` を実行し、CLI がローカルで処理したことを実行後に確認します（上記参照）。
+- Codex の取得ではアカウントと利用枠の情報を読み取り、推論は要求しません。Claude の取得では `/usage` を実行し、CLI がローカルで処理したことを実行後に確認します。Antigravity の取得では `agy usage` を実行し、ターンとトークンを使わなかったことを実行後に確認します（上記参照）。
 - 非公開 API やブラウザーの Cookie を使いません。
 - CLI の出力のうち、利用枠の値（各枠の使用率・リセット時刻・取得した時刻）だけを保存します。保存先はキャッシュフォルダーです（[アンインストール](#アンインストール)を参照）。
 - プロンプト・会話・作業ディレクトリ・アカウント識別子・トークンは、保存もログ出力もしません。
@@ -99,8 +128,10 @@ Claude や ChatGPT のデスクトップアプリのログインは使いませ�
 | `aiUsagePanel.claude.executablePath` | （空） | Claude Code CLI の絶対パス。空のときは PATH から `claude` を探します（Claude Code 拡張に同梱の `claude` は使いません）。ユーザー設定の値だけを使います。ワークスペースの設定の値は無視します。 |
 | `aiUsagePanel.codex.enabled` | `true` | Codex の利用枠を読み取って表示します。オフのときは `codex` を起動しません。パネルとステータスバーにも Codex を表示しません。 |
 | `aiUsagePanel.codex.executablePath` | （空） | Codex CLI の絶対パス。空のときは PATH から `codex` を探します。ユーザー設定の値だけを使います。ワークスペースの設定の値は無視します。 |
+| `aiUsagePanel.antigravity.enabled` | `false` | Google Antigravity の利用枠を読み取って表示します。オフのときは `agy` を起動しません。オンにする前に [Google Antigravity](#google-antigravity) を確認してください。ユーザー設定の値だけを使います。ワークスペースの設定の値は無視します。 |
+| `aiUsagePanel.antigravity.executablePath` | （空） | Antigravity CLI の絶対パス。空のときは PATH から `agy` を探します。ユーザー設定の値だけを使います。ワークスペースの設定の値は無視します。 |
 | `aiUsagePanel.refreshMode` | `manual` | すべてのサービスの利用枠を読み取るタイミング。`manual` は更新の操作をしたときだけ、`auto` は加えて起動時と下の間隔ごとに読み取ります。ユーザー設定の値だけを使い、ワークスペースの設定は無視します。 |
-| `aiUsagePanel.refreshIntervalSeconds` | `300` | `auto` のときに、Claude と Codex の利用枠を読み取る間隔（秒）。最小は 60 で、小さい値は 60 として扱います。失敗が続いたときは、間隔の代わりに 1 分・2 分・4 分…と最大 30 分まで延ばしながら再試行します。Claude の読み取りが CLI の中で処理されたと確認できなかったときは、手動で更新するまで Claude を自動では読み取りません。 |
+| `aiUsagePanel.refreshIntervalSeconds` | `300` | `auto` のときに、利用枠を読み取る間隔（秒）。最小は 60 で、小さい値は 60 として扱います。失敗が続いたときは、間隔の代わりに 1 分・2 分・4 分…と最大 30 分まで延ばしながら再試行します。Claude の読み取りが CLI の中で処理されたと確認できなかったときは、手動で更新するまで Claude を自動では読み取りません。Antigravity は、この値に関わらず 5 分以上の間隔を空けます。 |
 | `aiUsagePanel.staleAfterMinutes` | `15` | 最後に読み取った値を古い値として表示するまでの時間（分）。 |
 | `aiUsagePanel.percentDisplay` | `used` | パーセントで表示する内容。`used` は使用量（`使用 22%` など）、`remaining` は残量（`残り 78%` など）。バーの色はどちらでも同じです。 |
 | `aiUsagePanel.statusBar.enabled` | `true` | ステータスバーに利用枠を表示します。 |
@@ -109,7 +140,7 @@ Claude や ChatGPT のデスクトップアプリのログインは使いませ�
 
 - **AI Usage Panel: 利用状況を更新**（`aiUsagePanel.refresh`）: 有効なプロバイダをすべて更新します。
   - カード内の更新ボタンは、そのカードのプロバイダだけを更新します。
-  - `auto` のときは、Claude のコマンドが CLI の中で処理されたと確認できたら、自動更新も再開します。
+  - `auto` のときは、Claude や Antigravity の自動更新が止まっていても、利用枠を消費せずに取得できたと確認できたら再開します。
   - 更新中にもう一度実行した場合は、実行中の更新の終わりを待ちます。
 - **AI Usage Panel: パネルを開く**（`aiUsagePanel.openPanel`）: パネルを開きます。
 - **AI Usage Panel: 診断ログを開く**（`aiUsagePanel.openDiagnostics`）: 出力パネルの「AI Usage Panel」チャネルを開きます。
@@ -119,7 +150,7 @@ Claude や ChatGPT のデスクトップアプリのログインは使いませ�
 
 ## アンインストール
 
-拡張機能ビューからアンインストールします。拡張は Claude Code や Codex の設定（`~/.claude/settings.json` など）を変更しないので、元に戻す作業はありません。
+拡張機能ビューからアンインストールします。拡張は各 CLI の設定（`~/.claude/settings.json` など）を変更しないので、元に戻す作業はありません。
 
 保存したデータを消すには、拡張が動作していたホストのキャッシュフォルダーを削除します。そのホストの OS に対応するパスを使います。
 
@@ -127,7 +158,7 @@ Claude や ChatGPT のデスクトップアプリのログインは使いませ�
 - macOS: `~/Library/Caches/AIUsagePanel`
 - Linux: `~/.local/state/ai-usage-panel`（`XDG_STATE_HOME` を設定しているときは `$XDG_STATE_HOME/ai-usage-panel`）
 
-このフォルダーには、各サービスの最後の利用枠の値、一度に 1 つのウィンドウだけが読み取るためのロック、Claude の自動更新を止めたことの印が入ります。拡張は VS Code のストレージにある自身のフォルダー（`globalStorage/playree.ai-usage-panel`）で `claude` と `codex` を実行しますが、そこには何も保存しません。このフォルダーが開いているワークスペースのフォルダーの中にあるときは、代わりに OS の一時フォルダーに `ai-usage-panel-*` フォルダーを新しく作って使い、CLI の終了時に削除します。
+このフォルダーには、各サービスの最後の利用枠の値、一度に 1 つのウィンドウだけが読み取るためのロック、Claude や Antigravity の自動更新を止めたことの印、Antigravity を最後に取得した時刻が入ります。拡張は VS Code のストレージにある自身のフォルダー（`globalStorage/playree.ai-usage-panel`）で各 CLI を実行しますが、そこには何も保存しません。このフォルダーが開いているワークスペースのフォルダーの中にあるときは、代わりに OS の一時フォルダーに `ai-usage-panel-*` フォルダーを新しく作って使い、CLI の終了時に削除します。
 
 ## ライセンス
 

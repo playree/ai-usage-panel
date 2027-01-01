@@ -1,10 +1,10 @@
 /**
- * The data shared by the Claude and Codex providers, the cache and the views. Times are UTC epoch milliseconds; they
+ * The data shared by the providers, the cache and the views. Times are UTC epoch milliseconds; they
  * are turned into local time only when shown. Nothing here holds prompts, conversations, working directories, account
  * identifiers or tokens.
  */
 
-export const PROVIDERS = ['claude', 'codex'] as const;
+export const PROVIDERS = ['claude', 'codex', 'antigravity'] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 export const WINDOW_KINDS = ['fiveHour', 'weekly', 'other'] as const;
@@ -15,11 +15,15 @@ export const FIVE_HOUR_MINUTES = 300;
 export const WEEKLY_MINUTES = 10_080;
 
 /** The names of the providers, as shown and logged. */
-export const PROVIDER_TITLES: Readonly<Record<Provider, string>> = { claude: 'Claude', codex: 'Codex' };
+export const PROVIDER_TITLES: Readonly<Record<Provider, string>> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  antigravity: 'Antigravity',
+};
 
 /**
- * A separate group of limits of a provider, such as a Codex limit other than the main `codex` limit. Its windows are
- * kept apart from the main ones and never added to them.
+ * A separate group of limits of a provider, such as a Codex limit other than the main `codex` limit, or the limits
+ * of the Claude and GPT models of Antigravity. Its windows are kept apart from the main ones and never added to them.
  */
 export type UsageBucket = {
   id: string;
@@ -51,7 +55,7 @@ export type UsageSnapshot = {
  * - `ok`: read now. `cached`: read from the cache, not yet refreshed.
  * - `notConfigured`: the CLI cannot be used (not found, not runnable, a script shim, or no safe working directory). `unauthenticated`: not signed in, or the sign-in has expired.
  * - `unsupported`: signed in in a way that has no subscription limits (for example, a Codex API key), or a CLI
- *   version that is not known to read the limits safely (Claude Code older than the verified version).
+ *   version that is not known to read the limits safely (older than the verified version).
  * - `error`: the last refresh failed; the snapshot, if any, is the last one read.
  */
 export type ProviderStatus = 'ok' | 'cached' | 'unknown' | 'notConfigured' | 'unauthenticated' | 'unsupported' | 'error';
@@ -66,6 +70,13 @@ export type ProviderIssue =
   | 'claudeMissingReport'
   | 'claudeInvalidReport'
   | 'claudeBusy'
+  | 'antigravityUnsupportedVersion'
+  | 'antigravityVersionRead'
+  | 'antigravityVerification'
+  | 'antigravityReadFailed'
+  | 'antigravityTimeout'
+  | 'antigravityInvalidReport'
+  | 'antigravityBusy'
   | 'cliStart'
   | 'cliNotFound'
   | 'cliSettingNotRunnable'
@@ -84,8 +95,8 @@ export type ProviderState = {
   error?: string;
   issue?: ProviderIssue;
   /**
-   * Set when reading the limits may have used them (Claude `/usage` was not handled as a local command): the automatic
-   * refresh stays stopped until the next refresh on demand.
+   * Set when reading the limits may have used them (Claude `/usage` was not handled as a local command, or `agy usage`
+   * did not say that it used none): the automatic refresh stays stopped until the next refresh on demand.
    */
   autoRefreshStopped?: boolean;
 };

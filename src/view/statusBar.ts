@@ -49,11 +49,16 @@ export function providerStatusText(
   return `${PROVIDER_TITLES[provider]}:[ ${fiveHour} / ${weekly} ]`;
 }
 
+/** The providers that are turned on, in the order shown. */
+export function enabledProviders(view: UsageView): Provider[] {
+  return PROVIDERS.filter((provider) => view.enabled[provider]);
+}
+
 export function statusBarText(
   view: UsageView,
   nowMs: number,
   staleAfterMs: number = DEFAULT_STALE_AFTER_MS,
-  providers: readonly Provider[] = PROVIDERS,
+  providers: readonly Provider[] = enabledProviders(view),
   display: PercentDisplay = DEFAULT_PERCENT_DISPLAY,
 ): string {
   return providers
@@ -77,7 +82,7 @@ export function nextTextChangeMs(
   view: UsageView,
   nowMs: number,
   staleAfterMs: number = DEFAULT_STALE_AFTER_MS,
-  providers: readonly Provider[] = PROVIDERS,
+  providers: readonly Provider[] = enabledProviders(view),
 ): number | null {
   const times: number[] = [];
   for (const provider of providers) {
@@ -153,7 +158,7 @@ function isAnyRefreshing(view: UsageView, providers: readonly Provider[]): boole
  * The icon put before the text while a refresh asked for by the user runs: a tooltip that is open may not show it. An
  * automatic refresh has none, so that the status bar does not move at every interval.
  */
-export function refreshingIcon(view: UsageView, providers: readonly Provider[] = PROVIDERS): string {
+export function refreshingIcon(view: UsageView, providers: readonly Provider[] = enabledProviders(view)): string {
   return !view.automatic && isAnyRefreshing(view, providers) ? '$(sync~spin) ' : '';
 }
 
@@ -161,7 +166,7 @@ export function refreshingIcon(view: UsageView, providers: readonly Provider[] =
  * The last line of the tooltip: a link that runs the refresh command, or that a refresh is running. The tooltip must
  * trust that command, and only that one.
  */
-export function refreshLink(view: UsageView, t: Translate, command: string, providers: readonly Provider[] = PROVIDERS): string {
+export function refreshLink(view: UsageView, t: Translate, command: string, providers: readonly Provider[] = enabledProviders(view)): string {
   return isAnyRefreshing(view, providers)
     ? `$(sync~spin) ${escapeMarkdown(t('Refreshing…'))}`
     : `[$(refresh) ${escapeMarkdown(t('Refresh'))}](command:${command})`;
@@ -174,7 +179,7 @@ export function statusBarTooltip(
   t: Translate,
   formatDateTime: (ms: number) => string,
   staleAfterMs: number = DEFAULT_STALE_AFTER_MS,
-  providers: readonly Provider[] = PROVIDERS,
+  providers: readonly Provider[] = enabledProviders(view),
   display: PercentDisplay = DEFAULT_PERCENT_DISPLAY,
 ): string {
   return providers

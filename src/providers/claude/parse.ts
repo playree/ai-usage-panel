@@ -1,5 +1,6 @@
 import { FIVE_HOUR_MINUTES, WEEKLY_MINUTES, type UsageSnapshot, type UsageWindow } from '../../model';
 import { isRecord, parseJson, toBucketId, toEpochMsFromIso, toPercent } from '../../validation';
+import { isVersionAtLeast, type CliVersion } from '../common';
 
 /*
  * Reads the output of `claude -p /usage --output-format stream-json --verbose` (one JSON value per line). Only the
@@ -9,7 +10,7 @@ import { isRecord, parseJson, toBucketId, toEpochMsFromIso, toPercent } from '..
  */
 
 /** The oldest Claude Code CLI whose `-p /usage` was verified to be handled locally without using the limits. */
-export const MIN_CLAUDE_VERSION: readonly [number, number, number] = [2, 1, 346];
+export const MIN_CLAUDE_VERSION: CliVersion = [2, 1, 346];
 
 /** The limits of `/usage` that are the main 5-hour and weekly windows. */
 const MAIN_KINDS: Readonly<Record<string, { kind: 'fiveHour' | 'weekly'; durationMinutes: number }>> = {
@@ -124,9 +125,6 @@ export function parseClaudeVersion(stdout: string): [number, number, number] | n
 }
 
 /** Whether the version is MIN_CLAUDE_VERSION or later. */
-export function isVerifiedVersion(version: readonly [number, number, number]): boolean {
-  for (let i = 0; i < 3; i++) {
-    if (version[i] !== MIN_CLAUDE_VERSION[i]) return version[i] > MIN_CLAUDE_VERSION[i];
-  }
-  return true;
+export function isVerifiedVersion(version: CliVersion): boolean {
+  return isVersionAtLeast(version, MIN_CLAUDE_VERSION);
 }

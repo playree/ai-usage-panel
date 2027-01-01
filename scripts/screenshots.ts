@@ -115,7 +115,7 @@ function state(provider: 'claude' | 'codex', windows: UsageWindow[]): ProviderSt
   };
 }
 
-/** The sample values: the same as the example of the status bar in the README. */
+/** The sample values: the same as the example of the status bar in the README. Antigravity is off, as by default. */
 const VIEW: UsageView = {
   states: {
     claude: state('claude', [
@@ -126,9 +126,10 @@ const VIEW: UsageView = {
       usageWindow('fiveHour', 'codex', 36, 3 * HOUR_MS + 40 * MINUTE_MS),
       usageWindow('weekly', 'codex', 15, 5 * DAY_MS + 2 * HOUR_MS),
     ]),
+    antigravity: { status: 'unknown', snapshot: null, lastAttemptAtMs: null },
   },
-  refreshing: { claude: false, codex: false },
-  enabled: { claude: true, codex: true },
+  refreshing: { claude: false, codex: false, antigravity: false },
+  enabled: { claude: true, codex: true, antigravity: false },
   automatic: false,
 };
 

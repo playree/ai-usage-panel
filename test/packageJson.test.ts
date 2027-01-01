@@ -51,6 +51,8 @@ describe('package.json', () => {
       'aiUsagePanel.claude.executablePath': '',
       'aiUsagePanel.codex.enabled': true,
       'aiUsagePanel.codex.executablePath': '',
+      'aiUsagePanel.antigravity.enabled': false,
+      'aiUsagePanel.antigravity.executablePath': '',
       'aiUsagePanel.refreshMode': 'manual',
       'aiUsagePanel.refreshIntervalSeconds': 300,
       'aiUsagePanel.staleAfterMinutes': 15,
@@ -65,6 +67,8 @@ describe('package.json', () => {
     expect(properties['aiUsagePanel.claude.executablePath'].scope).toBe('machine');
     expect(properties['aiUsagePanel.refreshMode'].scope).toBe('machine');
     expect(properties['aiUsagePanel.codex.executablePath'].scope).toBe('machine');
+    expect(properties['aiUsagePanel.antigravity.enabled'].scope).toBe('machine');
+    expect(properties['aiUsagePanel.antigravity.executablePath'].scope).toBe('machine');
   });
 
   it.each(['aiUsagePanel.openPanel', 'aiUsagePanel.refresh', 'aiUsagePanel.openDiagnostics'])(

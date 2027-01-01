@@ -6,8 +6,9 @@ import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderState, UsageSnapshot } from '../../src/model';
 import type { ExecutableResult } from '../../src/providers/executable';
-import { ClaudeProvider, USAGE_ARGS, type ClaudeChild, type ClaudeProviderOptions, type SpawnClaude } from '../../src/providers/claude/provider';
-import { ClaudeRunGuard } from '../../src/providers/claude/runGuard';
+import { ClaudeProvider, USAGE_ARGS, type ClaudeProviderOptions } from '../../src/providers/claude/provider';
+import type { CliChild, SpawnCli } from '../../src/providers/process';
+import { UsageRunGuard } from '../../src/providers/runGuard';
 import { RefreshScheduler } from '../../src/services/scheduler';
 
 const FAKE_CLAUDE = join(import.meta.dirname, 'fake-claude.mjs');
@@ -26,14 +27,14 @@ function isAlive(pid: number | undefined): boolean {
 
 type Harness = {
   provider: ClaudeProvider;
-  children: ClaudeChild[];
+  children: CliChild[];
   /** What each child wrote to stdout so far. */
   outputs: string[];
   spawns: Array<{ command: string; args: string[]; cwd: unknown; shell: unknown }>;
   writes: UsageSnapshot[];
   logs: string[];
   states: ProviderState[];
-  guard: ClaudeRunGuard;
+  guard: UsageRunGuard;
   setMode(mode: string): void;
 };
 
@@ -60,7 +61,7 @@ function createHarness(
     executable?: ExecutableResult;
     findExecutable?: () => Promise<ExecutableResult>;
     isAutomatic?: () => boolean;
-    spawn?: SpawnClaude;
+    spawn?: SpawnCli;
     cached?: UsageSnapshot;
     overrideGuard?: Partial<ClaudeProviderOptions['runGuard']>;
     globalStorage?: string;
@@ -72,19 +73,19 @@ function createHarness(
   } = {},
 ): Harness {
   let mode = options.mode ?? 'ok';
-  const children: ClaudeChild[] = [];
+  const children: CliChild[] = [];
   const outputs: string[] = [];
   const spawns: Harness['spawns'] = [];
   const writes: UsageSnapshot[] = [];
   const logs: string[] = [];
   const states: ProviderState[] = [];
-  const guard = new ClaudeRunGuard(join(root, 'state'));
-  const fakeSpawn: SpawnClaude = (command, args, spawnOptions) => {
+  const guard = new UsageRunGuard(join(root, 'state'), 'claude');
+  const fakeSpawn: SpawnCli = (command, args, spawnOptions) => {
     spawns.push({ command, args, cwd: spawnOptions.cwd, shell: spawnOptions.shell });
     const child = spawn(process.execPath, [FAKE_CLAUDE, ...args], {
       ...spawnOptions,
       env: { ...process.env, FAKE_CLAUDE_MODE: mode },
-    }) as ClaudeChild;
+    }) as CliChild;
     const index = children.push(child) - 1;
     outputs[index] = '';
     child.stdout.on('data', (chunk: Buffer) => (outputs[index] += chunk.toString('utf8')));
@@ -142,7 +143,7 @@ function expectNoSecrets(h: Harness): void {
 function mockChild() {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
-  const stdio: ClaudeChild['stdio'] = [null, stdout, stderr, undefined, undefined];
+  const stdio: CliChild['stdio'] = [null, stdout, stderr, undefined, undefined];
   return Object.assign(new ChildProcess(), { stdin: null, stdout, stderr, stdio });
 }
 
@@ -465,7 +466,7 @@ describe('ClaudeProvider', () => {
   });
 
   it('allows the next window to run after the previous result is verified', async () => {
-    const guard = new ClaudeRunGuard(join(root, 'state'));
+    const guard = new UsageRunGuard(join(root, 'state'), 'claude');
     let enterClear = (): void => undefined;
     let releaseClear = (): void => undefined;
     const clearing = new Promise<void>((resolve) => (enterClear = resolve));
@@ -545,7 +546,7 @@ describe('ClaudeProvider', () => {
 
   it('is not configured when the file cannot be started', async () => {
     const h = createHarness({
-      spawn: (command, args, options) => spawn(join(root, 'missing-claude'), args, options) as ClaudeChild,
+      spawn: (command, args, options) => spawn(join(root, 'missing-claude'), args, options) as CliChild,
     });
     expect(await h.provider.refresh()).toMatchObject({ status: 'notConfigured', snapshot: null, issue: 'cliStart' });
   });

@@ -1,18 +1,28 @@
 import * as fs from 'node:fs/promises';
 import { join } from 'node:path';
-import { errorCode } from '../../errors';
-import { FileLock, LockBusyError, type LockWaitOptions } from '../../services/fileLock';
+import { errorCode } from '../errors';
+import type { Provider } from '../model';
+import { FileLock, LockBusyError, type LockWaitOptions } from '../services/fileLock';
+import { toEpochMs } from '../validation';
 
 /** Another window held the lock for longer than the wait. */
 export class RunGuardBusyError extends Error {}
 
-/** Serializes Claude usage runs on this machine and preserves an unverified run across extension host exits. */
-export class ClaudeRunGuard {
+/**
+ * Serializes the usage runs of a provider on this machine and keeps, across windows and extension host exits, the mark
+ * of a run that was not verified and when the usage was last asked for.
+ */
+export class UsageRunGuard {
   private readonly lock = new FileLock(fs);
   private readonly pendingPath: string;
+  private readonly lastRunPath: string;
 
-  constructor(private readonly directory: string) {
-    this.pendingPath = join(directory, 'claude-usage.pending');
+  constructor(
+    private readonly directory: string,
+    provider: Provider,
+  ) {
+    this.pendingPath = join(directory, `${provider}-usage.pending`);
+    this.lastRunPath = join(directory, `${provider}-usage.last-run`);
   }
 
   /** Runs the operation under the lock. Fails with RunGuardBusyError when the lock stays taken for the whole wait. */
@@ -42,7 +52,7 @@ export class ClaudeRunGuard {
     }
   }
 
-  /** Called under the lock before spawning /usage. The file contains no CLI output. */
+  /** Called under the lock. Stops the automatic runs of every window. The file contains no CLI output. */
   markPending(): Promise<void> {
     return fs.writeFile(this.pendingPath, '', { flag: 'a', mode: 0o600 });
   }
@@ -50,5 +60,20 @@ export class ClaudeRunGuard {
   /** Called under the same lock once it is safe to allow automatic runs again. */
   clearPending(): Promise<void> {
     return this.lock.withWindowsRetry(() => fs.rm(this.pendingPath, { force: true }));
+  }
+
+  /** When recordRun() was last called by any window, or null when it was not or the time cannot be read. */
+  async lastRunAtMs(): Promise<number | null> {
+    try {
+      return toEpochMs(Number(await fs.readFile(this.lastRunPath, 'utf8')));
+    } catch (error) {
+      if (errorCode(error) !== 'ENOENT') throw error;
+      return null;
+    }
+  }
+
+  /** Called under the lock before asking for the usage. The file holds only the time. */
+  recordRun(atMs: number): Promise<void> {
+    return fs.writeFile(this.lastRunPath, String(atMs), { mode: 0o600 });
   }
 }

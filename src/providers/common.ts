@@ -4,8 +4,8 @@ import type { ExecutableResult } from './executable';
 import type { WorkDirectory } from './workDirectory';
 
 /*
- * What the Claude and Codex providers share: the state they show and its listeners, the cached snapshot, the warnings
- * logged once, and the wording of a CLI that cannot be used. How each one runs its CLI stays in its own class.
+ * What the providers share: the state they show and its listeners, the cached snapshot, the warnings logged once, and
+ * the wording of a CLI that cannot be used. How each one runs its CLI stays in its own class.
  */
 
 export type Logger = {
@@ -23,7 +23,40 @@ export type FoundExecutable = Extract<ExecutableResult, { kind: 'found' }>;
 /** Spawn errors that mean the file cannot be run as the CLI. */
 export const NOT_RUNNABLE_CODES: ReadonlySet<string> = new Set(['ENOENT', 'EACCES', 'ENOTDIR', 'EPERM', 'ENOEXEC']);
 
-const CLI_NAMES: Readonly<Record<Provider, string>> = { claude: 'Claude Code CLI', codex: 'Codex CLI' };
+const CLI_NAMES: Readonly<Record<Provider, string>> = {
+  claude: 'Claude Code CLI',
+  codex: 'Codex CLI',
+  antigravity: 'Antigravity CLI',
+};
+
+/** The command of each CLI, without an extension. */
+export const CLI_COMMANDS: Readonly<Record<Provider, string>> = { claude: 'claude', codex: 'codex', antigravity: 'agy' };
+
+/** The refresh was overtaken by restart() or dispose(): its result is dropped. */
+export class InterruptedError extends Error {}
+
+/** A refresh failure with a message safe to log. */
+export class RefreshError extends Error {
+  constructor(message: string, readonly issue: ProviderIssue) {
+    super(message);
+  }
+}
+
+/** The CLI cannot be used; the message is logged once. */
+export class SetupError extends Error {
+  constructor(readonly status: 'notConfigured' | 'unsupported', readonly detail: string, readonly issue?: ProviderIssue) {
+    super(detail);
+  }
+}
+
+export type CliVersion = readonly [number, number, number];
+
+export function isVersionAtLeast(version: CliVersion, minimum: CliVersion): boolean {
+  for (let i = 0; i < 3; i++) {
+    if (version[i] !== minimum[i]) return version[i] > minimum[i];
+  }
+  return true;
+}
 
 export function isRunning(child: Pick<ChildProcess, 'pid' | 'exitCode' | 'signalCode'>): boolean {
   return child.pid !== undefined && child.exitCode === null && child.signalCode === null;
@@ -40,20 +73,30 @@ export function executableProblem(
   executable: Exclude<ExecutableResult, { kind: 'found' }>,
 ): { detail: string; issue: ProviderIssue } {
   const setting = `aiUsagePanel.${provider}.executablePath`;
+  const command = CLI_COMMANDS[provider];
   if (executable.kind === 'unsupportedShim') {
     return {
-      detail: `only a script shim of the ${CLI_NAMES[provider]} (${provider}.cmd) was found, which is not supported yet; set ${setting} to ${provider}.exe`,
+      detail: `only a script shim of the ${CLI_NAMES[provider]} (${command}.cmd) was found, which is not supported yet; set ${setting} to ${command}.exe`,
       issue: 'cliScriptShim',
     };
   }
   return executable.source === 'setting'
     ? { detail: `the file of ${setting} cannot be run`, issue: 'cliSettingNotRunnable' }
-    : { detail: `the ${CLI_NAMES[provider]} (${provider}) was not found on PATH`, issue: 'cliNotFound' };
+    : { detail: `the ${CLI_NAMES[provider]} (${command}) was not found on PATH`, issue: 'cliNotFound' };
 }
 
 /** The detail of a CLI that could not be started because of the spawn error code. */
 export function cliStartFailure(provider: Provider, code: string): string {
   return `the ${CLI_NAMES[provider]} could not be started (${code})`;
+}
+
+/** Throws when a process could not be started: the CLI cannot be run, or another error. */
+export function checkSpawned(provider: Provider, { spawnErrorCode }: { spawnErrorCode: string | null }): void {
+  if (spawnErrorCode === null) return;
+  if (NOT_RUNNABLE_CODES.has(spawnErrorCode)) {
+    throw new SetupError('notConfigured', cliStartFailure(provider, spawnErrorCode), 'cliStart');
+  }
+  throw new RefreshError(`spawn failed (${spawnErrorCode})`, 'cliStart');
 }
 
 export abstract class ProviderBase {
@@ -112,6 +155,14 @@ export abstract class ProviderBase {
     if (executable.ignoredSetting) {
       this.warnOnce(`${PROVIDER_TITLES[this.provider]}: aiUsagePanel.${this.provider}.executablePath is not an absolute path and is ignored`);
     }
+  }
+
+  /** The CLI that was found, or a SetupError that says why it cannot be used. */
+  protected requireExecutable(executable: ExecutableResult): FoundExecutable {
+    this.warnIgnoredSetting(executable);
+    if (executable.kind === 'found') return executable;
+    const { detail, issue } = executableProblem(this.provider, executable);
+    throw new SetupError('notConfigured', detail, issue);
   }
 
   /** Removes a temporary working directory, logging the failure with the given message. */

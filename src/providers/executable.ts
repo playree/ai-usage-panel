@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 
 /*
- * Finds a CLI to start (`codex` for `codex app-server`, `claude` for `claude -p /usage`). Only the user's own setting
+ * Finds a CLI to start (`codex` for `codex app-server`, `claude` for `claude -p /usage`, `agy` for `agy usage`). Only the user's own setting
  * and PATH are used: a path from workspace settings is never read (the caller passes only the user-level value), so
  * opening a folder cannot make the extension run a program of the folder's choice. Nothing else is searched, such as
  * the copy of `claude` inside the Claude Code extension, whose place is internal to that extension.
@@ -33,7 +33,7 @@ export type ExecutableResult =
   | { kind: 'unsupportedShim'; source: 'setting' | 'path'; ignoredSetting: boolean };
 
 /** Keeps only the standard binary name. Any directory or custom filename can contain private information. */
-export function executablePathForLog(file: string, command: 'claude' | 'codex'): string {
+export function executablePathForLog(file: string, command: string): string {
   const name = path.basename(file).toLowerCase();
   if (name === command) return `<redacted>/${command}`;
   if (name === `${command}.exe`) return `<redacted>/${command}.exe`;

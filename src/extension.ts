@@ -1,11 +1,13 @@
 import { constants as fsConstants } from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import * as vscode from 'vscode';
-import { PROVIDER_TITLES, type Provider, type ProviderState } from './model';
+import { PROVIDER_TITLES, PROVIDERS, type Provider, type ProviderState } from './model';
+import { AntigravityProvider, MIN_AUTO_INTERVAL_MS } from './providers/antigravity/provider';
 import { ClaudeProvider, type ClaudeProviderOptions } from './providers/claude/provider';
-import { ClaudeRunGuard } from './providers/claude/runGuard';
 import { CodexProvider } from './providers/codex/provider';
+import { CLI_COMMANDS } from './providers/common';
 import { findExecutable } from './providers/executable';
+import { UsageRunGuard } from './providers/runGuard';
 import { defaultCacheDirectory, UsageCache } from './services/cache';
 import { RefreshScheduler, refreshIntervalMs, refreshMode } from './services/scheduler';
 import { UsageManager, type RunObserver } from './services/usageManager';
@@ -16,24 +18,30 @@ import type { NoticeAction } from './view/protocol';
 import { StatusBarController } from './view/statusBarController';
 
 const SECTION = 'aiUsagePanel';
-const CODEX_EXECUTABLE_PATH = 'codex.executablePath';
-const CLAUDE_EXECUTABLE_PATH = 'claude.executablePath';
 const REFRESH_MODE = 'refreshMode';
 const REFRESH_INTERVAL_SECONDS = 'refreshIntervalSeconds';
 const STALE_AFTER_MINUTES = 'staleAfterMinutes';
 const PERCENT_DISPLAY = 'percentDisplay';
-const ENABLED_SETTINGS: Readonly<Record<Provider, string>> = { claude: 'claude.enabled', codex: 'codex.enabled' };
+const ENABLED_SETTINGS: Readonly<Record<Provider, string>> = {
+  claude: 'claude.enabled',
+  codex: 'codex.enabled',
+  antigravity: 'antigravity.enabled',
+};
+/** Antigravity is read only when the user has turned it on. */
+const ENABLED_DEFAULTS: Readonly<Record<Provider, boolean>> = { claude: true, codex: true, antigravity: false };
 const EXECUTABLE_PATH_SETTINGS: Readonly<Record<Provider, string>> = {
-  claude: CLAUDE_EXECUTABLE_PATH,
-  codex: CODEX_EXECUTABLE_PATH,
+  claude: 'claude.executablePath',
+  codex: 'codex.executablePath',
+  antigravity: 'antigravity.executablePath',
 };
 /** The installation guides opened by the button of a card whose CLI was not found. */
 const INSTALL_GUIDES: Readonly<Record<Provider, string>> = {
   claude: 'https://code.claude.com/docs/en/setup',
   codex: 'https://learn.chatgpt.com/docs/codex/cli',
+  antigravity: 'https://antigravity.google/docs/install?tab=cli',
 };
 /** The order in which the providers are started and the settings are applied. */
-const PROVIDER_ORDER = ['codex', 'claude'] as const satisfies readonly Provider[];
+const PROVIDER_ORDER = ['codex', 'claude', 'antigravity'] as const satisfies readonly Provider[];
 /** Stop saved by the first implementation before unverified runs were recorded on disk. */
 const LEGACY_CLAUDE_HALT = 'claude.autoRefreshStopped';
 const REFRESH_COMMAND = 'aiUsagePanel.refresh';
@@ -62,11 +70,11 @@ function userSetting(key: string): unknown {
   return vscode.workspace.getConfiguration(SECTION).inspect<string>(key)?.globalValue;
 }
 
-function findUserExecutable(command: string, settingKey: string): ReturnType<typeof findExecutable> {
+function findUserExecutable(provider: Provider): ReturnType<typeof findExecutable> {
   return findExecutable({
-    command,
+    command: CLI_COMMANDS[provider],
     platform: process.platform,
-    configuredPath: userSetting(settingKey),
+    configuredPath: userSetting(EXECUTABLE_PATH_SETTINGS[provider]),
     pathEnv: process.env.PATH,
     isExecutable: isExecutableFile,
   });
@@ -82,7 +90,7 @@ function workspaceFolderPaths(): string[] {
  * The lock and the pending marker of the Claude usage runs, which also honour the stop that the first implementation
  * saved in the global state: it stops the automatic refresh until a verified run clears it.
  */
-function claudeRunGuard(guard: ClaudeRunGuard, globalState: vscode.Memento): ClaudeProviderOptions['runGuard'] {
+function claudeRunGuard(guard: UsageRunGuard, globalState: vscode.Memento): ClaudeProviderOptions['runGuard'] {
   const legacyHalt = (): boolean => globalState.get<boolean>(LEGACY_CLAUDE_HALT) === true;
   return {
     withLock: (operation, options) => guard.withLock(operation, options),
@@ -131,7 +139,7 @@ export function activate(context: vscode.ExtensionContext): void {
     clientVersion: String(context.extension.packageJSON.version),
     globalStorage,
     workspaceFolders: workspaceFolderPaths,
-    findExecutable: () => findUserExecutable('codex', CODEX_EXECUTABLE_PATH),
+    findExecutable: () => findUserExecutable('codex'),
     cache,
     log,
     isAutomatic,
@@ -139,24 +147,39 @@ export function activate(context: vscode.ExtensionContext): void {
   const claude = new ClaudeProvider({
     globalStorage,
     workspaceFolders: workspaceFolderPaths,
-    findExecutable: () => findUserExecutable('claude', CLAUDE_EXECUTABLE_PATH),
+    findExecutable: () => findUserExecutable('claude'),
     cache,
     log,
     isAutomatic,
-    runGuard: claudeRunGuard(new ClaudeRunGuard(cache.directory), context.globalState),
+    runGuard: claudeRunGuard(new UsageRunGuard(cache.directory, 'claude'), context.globalState),
+  });
+  const antigravity = new AntigravityProvider({
+    globalStorage,
+    workspaceFolders: workspaceFolderPaths,
+    findExecutable: () => findUserExecutable('antigravity'),
+    cache,
+    log,
+    isAutomatic,
+    runGuard: new UsageRunGuard(cache.directory, 'antigravity'),
   });
   context.subscriptions.push(
-    codex.onDidChangeState(stateLogger(log, 'Codex')),
-    claude.onDidChangeState(stateLogger(log, 'Claude')),
+    codex.onDidChangeState(stateLogger(log, PROVIDER_TITLES.codex)),
+    claude.onDidChangeState(stateLogger(log, PROVIDER_TITLES.claude)),
+    antigravity.onDidChangeState(stateLogger(log, PROVIDER_TITLES.antigravity)),
   );
 
+  const isEnabled = (provider: Provider): boolean => {
+    const enabled = configuration().get<unknown>(ENABLED_SETTINGS[provider]);
+    return typeof enabled === 'boolean' ? enabled : ENABLED_DEFAULTS[provider];
+  };
   const manager = new UsageManager(
-    { claude, codex },
-    () => Promise.all([codexScheduler.refresh('manual'), claudeScheduler.refresh('manual')]),
+    { claude, codex, antigravity },
+    () => Promise.all(PROVIDER_ORDER.map((name) => providers[name].scheduler.refresh('manual'))),
     runLogger(log),
+    undefined,
+    Object.fromEntries(PROVIDERS.map((provider) => [provider, isEnabled(provider)])),
   );
   manager.setAutomatic(isAutomatic());
-  const isEnabled = (provider: Provider): boolean => configuration().get<boolean>(ENABLED_SETTINGS[provider], true) !== false;
   const staleAfter = (): number => staleAfterMs(configuration().get(STALE_AFTER_MINUTES));
   const display = (): PercentDisplay => percentDisplay(configuration().get(PERCENT_DISPLAY));
   const interval = (): number => refreshIntervalMs(configuration().get(REFRESH_INTERVAL_SECONDS));
@@ -177,14 +200,26 @@ export function activate(context: vscode.ExtensionContext): void {
     undefined,
     isAutomatic(),
   );
+  // An automatic refresh of Antigravity does not run soon after the last one, which another window may have run: it is
+  // shown only once it reads.
+  const antigravityScheduler = new RefreshScheduler(
+    manager.track(
+      'antigravity',
+      (trigger, reading) => antigravity.refreshOutcome(trigger, reading),
+      (trigger) => trigger === 'manual',
+    ),
+    interval(),
+    undefined,
+    isAutomatic(),
+    MIN_AUTO_INTERVAL_MS,
+  );
   // Called by deactivate() and by the disposal of the subscriptions: it runs once, and both wait for the same end.
   let stopping: Promise<void> | undefined;
   const stop = (): Promise<void> => {
     stopping ??= (() => {
       manager.dispose();
-      codexScheduler.dispose();
-      claudeScheduler.dispose();
-      return Promise.all([codex.dispose(), claude.dispose()]).then(() => undefined);
+      for (const name of PROVIDER_ORDER) providers[name].scheduler.dispose();
+      return Promise.all(PROVIDER_ORDER.map((name) => providers[name].provider.dispose())).then(() => undefined);
     })();
     return stopping;
   };
@@ -194,6 +229,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const providers = {
     claude: { provider: claude, scheduler: claudeScheduler },
     codex: { provider: codex, scheduler: codexScheduler },
+    antigravity: { provider: antigravity, scheduler: antigravityScheduler },
   } as const;
   /**
    * Stops a read that is running and reads again (a paused scheduler does not read, and in the manual mode only a
@@ -234,7 +270,7 @@ export function activate(context: vscode.ExtensionContext): void {
     if (name === 'codex') {
       void codex.restart();
     } else {
-      claude.cancelPendingLaunches();
+      providers[name].provider.cancelPendingLaunches();
     }
   };
   /** Applies `aiUsagePanel.refreshMode`. Turned to auto, every provider that is on is read at once. */
@@ -301,14 +337,12 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
-      restart('codex');
-      restart('claude');
+      for (const name of PROVIDER_ORDER) restart(name);
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration(`${SECTION}.${REFRESH_MODE}`)) applyRefreshMode();
       if (event.affectsConfiguration(`${SECTION}.${REFRESH_INTERVAL_SECONDS}`)) {
-        codexScheduler.setIntervalMs(interval());
-        claudeScheduler.setIntervalMs(interval());
+        for (const name of PROVIDER_ORDER) providers[name].scheduler.setIntervalMs(interval());
       }
       if (
         event.affectsConfiguration(`${SECTION}.${STALE_AFTER_MINUTES}`) ||
@@ -324,11 +358,10 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   for (const name of PROVIDER_ORDER) {
-    if (isEnabled(name)) {
+    if (manager.view.enabled[name]) {
       void start(name);
     } else {
       log.info(`${PROVIDER_TITLES[name]}: turned off`);
-      manager.setEnabled(name, false);
       providers[name].scheduler.pause();
     }
   }

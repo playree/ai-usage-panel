@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ProviderState } from '../src/model';
+import type { Provider, ProviderState } from '../src/model';
 import { RefreshScheduler, type RefreshOutcome } from '../src/services/scheduler';
 import { UsageManager, type ProviderSource } from '../src/services/usageManager';
+import { EMPTY } from './helpers/views';
 
 class FakeSource implements ProviderSource {
   currentState: ProviderState = { status: 'unknown', snapshot: null, lastAttemptAtMs: null };
@@ -22,6 +23,10 @@ class FakeSource implements ProviderSource {
   }
 }
 
+function sources(given: Partial<Record<Provider, FakeSource>> = {}): Record<Provider, FakeSource> {
+  return { claude: new FakeSource(), codex: new FakeSource(), antigravity: new FakeSource(), ...given };
+}
+
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((r) => {
@@ -34,22 +39,22 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
 const idleTimers = { setTimeout: () => 0, clearTimeout: () => undefined };
 
 describe('UsageManager', () => {
-  it('passes on the state changes of both providers', () => {
+  it('passes on the state changes of the providers', () => {
     const claude = new FakeSource();
     const codex = new FakeSource();
-    const manager = new UsageManager({ claude, codex }, async () => undefined);
+    const manager = new UsageManager(sources({ claude, codex }), async () => undefined);
     const listener = vi.fn();
     manager.onDidChange(listener);
 
     const ok: ProviderState = { status: 'unauthenticated', snapshot: null, lastAttemptAtMs: 1 };
     codex.set(ok);
     expect(listener).toHaveBeenCalledTimes(1);
-    expect(listener.mock.calls[0][0].states).toEqual({ claude: claude.currentState, codex: ok });
+    expect(listener.mock.calls[0][0].states).toEqual({ claude: claude.currentState, codex: ok, antigravity: EMPTY });
     expect(manager.view.states.codex).toBe(ok);
   });
 
   it('tells the views when the refresh mode changes', () => {
-    const manager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, async () => undefined);
+    const manager = new UsageManager(sources(), async () => undefined);
     const listener = vi.fn();
     manager.onDidChange(listener);
     expect(manager.view.automatic).toBe(true);
@@ -60,14 +65,14 @@ describe('UsageManager', () => {
   });
 
   it('shows a provider as refreshing while its run is going on', async () => {
-    const manager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, async () => undefined);
+    const manager = new UsageManager(sources(), async () => undefined);
     const seen: boolean[] = [];
     manager.onDidChange((view) => seen.push(view.refreshing.claude));
     const run = deferred<RefreshOutcome>();
     const tracked = manager.track('claude', () => run.promise);
 
     const outcome = tracked('auto');
-    expect(manager.view.refreshing).toEqual({ claude: true, codex: false });
+    expect(manager.view.refreshing).toEqual({ claude: true, codex: false, antigravity: false });
     expect(manager.isRefreshing).toBe(true);
     run.resolve('halt');
     await expect(outcome).resolves.toBe('halt');
@@ -77,7 +82,7 @@ describe('UsageManager', () => {
   });
 
   it('does not show a run that is not to be shown', async () => {
-    const manager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, async () => undefined);
+    const manager = new UsageManager(sources(), async () => undefined);
     const listener = vi.fn();
     manager.onDidChange(listener);
     const run = vi.fn(async (): Promise<RefreshOutcome> => 'halt');
@@ -91,7 +96,7 @@ describe('UsageManager', () => {
   });
 
   it('shows a run that was not shown from its start once it starts reading, until it ends', async () => {
-    const manager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, async () => undefined);
+    const manager = new UsageManager(sources(), async () => undefined);
     const seen: boolean[] = [];
     manager.onDidChange((view) => seen.push(view.refreshing.claude));
     const read = deferred<RefreshOutcome>();
@@ -122,7 +127,7 @@ describe('UsageManager', () => {
     const events: unknown[][] = [];
     let now = 1_000;
     const manager = new UsageManager(
-      { claude: new FakeSource(), codex: new FakeSource() },
+      sources(),
       async () => undefined,
       {
         started: (...args) => events.push(['started', ...args]),
@@ -144,7 +149,7 @@ describe('UsageManager', () => {
 
   it('does not tell the observer about a run that is not shown, and tells "error" for a run that throws', async () => {
     const events: unknown[][] = [];
-    const manager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, async () => undefined, {
+    const manager = new UsageManager(sources(), async () => undefined, {
       started: (...args) => events.push(['started', ...args]),
       finished: (provider, trigger, outcome) => events.push(['finished', provider, trigger, outcome]),
     });
@@ -158,20 +163,25 @@ describe('UsageManager', () => {
   });
 
   it('shows whether each provider is turned on, and tells the views when it changes', () => {
-    const manager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, async () => undefined);
+    const manager = new UsageManager(sources(), async () => undefined);
     const listener = vi.fn();
     manager.onDidChange(listener);
-    expect(manager.view.enabled).toEqual({ claude: true, codex: true });
+    expect(manager.view.enabled).toEqual({ claude: true, codex: true, antigravity: true });
     manager.setEnabled('codex', false);
     manager.setEnabled('codex', false);
     expect(listener).toHaveBeenCalledTimes(1);
-    expect(listener.mock.calls[0][0].enabled).toEqual({ claude: true, codex: false });
+    expect(listener.mock.calls[0][0].enabled).toEqual({ claude: true, codex: false, antigravity: true });
     manager.redraw();
     expect(listener).toHaveBeenCalledTimes(2);
   });
 
+  it('starts with a provider turned off when told so', () => {
+    const manager = new UsageManager(sources(), async () => undefined, undefined, undefined, { antigravity: false });
+    expect(manager.view.enabled).toEqual({ claude: true, codex: true, antigravity: false });
+  });
+
   it('ends the refreshing state when the run throws', async () => {
-    const manager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, async () => undefined);
+    const manager = new UsageManager(sources(), async () => undefined);
     const tracked = manager.track('codex', () => Promise.reject(new Error('failed')));
     await expect(tracked('manual')).rejects.toThrow('failed');
     expect(manager.view.refreshing.codex).toBe(false);
@@ -180,7 +190,7 @@ describe('UsageManager', () => {
   it('joins a refresh on demand that is already running instead of starting another', async () => {
     const run = deferred<void>();
     const refreshAll = vi.fn(() => run.promise);
-    const manager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, refreshAll);
+    const manager = new UsageManager(sources(), refreshAll);
 
     const first = manager.refreshAll();
     const second = manager.refreshAll();
@@ -195,7 +205,7 @@ describe('UsageManager', () => {
   });
 
   it('does not reject when the refresh fails', async () => {
-    const manager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, () =>
+    const manager = new UsageManager(sources(), () =>
       Promise.reject(new Error('failed')),
     );
     await expect(manager.refreshAll()).resolves.toBeUndefined();
@@ -206,7 +216,7 @@ describe('UsageManager', () => {
     const codexRun = deferred<RefreshOutcome>();
     const claudeRead = vi.fn(() => claudeRun.promise);
     const codexRead = vi.fn(() => codexRun.promise);
-    const manager: UsageManager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, () =>
+    const manager: UsageManager = new UsageManager(sources(), () =>
       Promise.all([claudeScheduler.refresh('manual'), codexScheduler.refresh('manual')]),
     );
     const claudeScheduler = new RefreshScheduler(manager.track('claude', claudeRead), 300_000, idleTimers);
@@ -214,7 +224,7 @@ describe('UsageManager', () => {
 
     const refreshes = [manager.refreshAll(), manager.refreshAll(), manager.refreshAll()];
     await Promise.resolve();
-    expect(manager.view.refreshing).toEqual({ claude: true, codex: true });
+    expect(manager.view.refreshing).toEqual({ claude: true, codex: true, antigravity: false });
     claudeRun.resolve('success');
     codexRun.resolve('success');
     await Promise.all(refreshes);
@@ -225,7 +235,7 @@ describe('UsageManager', () => {
 
   it('stops passing on changes when disposed', () => {
     const claude = new FakeSource();
-    const manager = new UsageManager({ claude, codex: new FakeSource() }, async () => undefined);
+    const manager = new UsageManager(sources({ claude }), async () => undefined);
     const listener = vi.fn();
     manager.onDidChange(listener);
     manager.dispose();
