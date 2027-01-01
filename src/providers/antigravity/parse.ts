@@ -68,8 +68,8 @@ function toResetMs(value: unknown): number | null {
 }
 
 /**
- * The windows of `command.data.groups[].buckets[]`, or null when they cannot be read: no `groups`, or buckets of which
- * none can be read. It is empty when there are no buckets, as on a plan whose groups only hold information.
+ * The windows of `command.data.groups[].buckets[]`, or null when they cannot be read: no `groups`, or groups or buckets
+ * of an unexpected form and none that can be read. It is empty when there are no buckets, as on a plan whose groups only hold information.
  *
  * - The 5-hour and weekly windows of the Gemini models (`gemini-5h`, `gemini-weekly`) are the main ones. Those of the
  *   other models (`3p-5h`, `3p-weekly`) are kept in a bucket of their own, named after their group.
@@ -82,7 +82,12 @@ export function parseUsageData(data: unknown): UsageWindow[] | null {
   const windows: UsageWindow[] = [];
   let unreadable = 0;
   for (const group of data.groups) {
-    if (!isRecord(group) || !Array.isArray(group.buckets)) continue;
+    // A group without buckets only holds information.
+    if (isRecord(group) && (group.buckets === undefined || group.buckets === null)) continue;
+    if (!isRecord(group) || !Array.isArray(group.buckets)) {
+      unreadable++;
+      continue;
+    }
     for (const item of group.buckets) {
       const id = isRecord(item) ? toBucketId(item.id) : null;
       if (!isRecord(item) || id === null) {

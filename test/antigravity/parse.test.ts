@@ -91,6 +91,20 @@ describe('parseUsageData', () => {
     ]);
   });
 
+  it.each([[null], ['x'], [{ name: 'x', buckets: {} }], [{ name: 'x', buckets: 'y' }]])(
+    'cannot read a report whose only group has an unexpected form (%j)',
+    (group) => {
+      expect(parseUsageData({ groups: [group] })).toBeNull();
+    },
+  );
+
+  it.each([[{ name: 'x' }], [{ name: 'x', buckets: null }], [{ name: 'x', buckets: [] }]])(
+    'has no windows when the group has no buckets (%j)',
+    (group) => {
+      expect(parseUsageData({ groups: [group] })).toEqual([]);
+    },
+  );
+
   it('skips what it cannot read and repeated limits', () => {
     const groups = [null, { name: 'x' }, { buckets: [null, { ...gemini, id: 'a b' }, { ...gemini, id: 5 }, gemini, { ...gemini, remaining_fraction: 0 }] }];
     expect(parseUsageData({ groups })).toMatchObject([{ id: 'antigravity:gemini-5h', usedPercent: 50 }]);

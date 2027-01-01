@@ -110,7 +110,7 @@ const groups = output?.command?.data?.groups;
 /** Whether the groups, their buckets and the entries of both have the expected form. */
 const readable =
   Array.isArray(groups) &&
-  groups.every((group) => Array.isArray(group?.buckets) && group.buckets.every((/** @type {any} */ bucket) => bucket !== null && typeof bucket === 'object'));
+  groups.every((group) => Array.isArray(group?.buckets) && group.buckets.every((/** @type {any} */ bucket) => bucket !== null && typeof bucket === 'object' && !Array.isArray(bucket)));
 
 const summary = {
   agy,
