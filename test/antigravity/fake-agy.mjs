@@ -5,7 +5,7 @@
 //   noUsage (usage fails although signed in), consumed (num_turns 1), tokens (total_tokens 5), otherCommand, garbage
 //   (not JSON), noOutput (prints nothing, exit 0), failedStatus (status ERROR), badGroups (groups is not an array),
 //   empty (no groups), exitCode (ok output, then exit 1), oldVersion, badVersion, hangVersion, hang (never ends usage),
-//   flood (writes more than the provider reads), slow (ok output after 1 second), hangAfterOutput (ok output,
+//   hangUntilTerm (never ends usage, and exits with 1 when it is told to end), flood (writes more than the provider reads), slow (ok output after 1 second), hangAfterOutput (ok output,
 //   then never ends), heldPipes (ok output, then ends while
 //   a process it started keeps its pipes open for 4 seconds, as an MCP server may).
 // Every mode writes a line with a path and an address to stderr: the provider must count it, never log it.
@@ -76,6 +76,10 @@ if (process.env.AGY_CLI_DISABLE_AUTO_UPDATE !== 'true') {
       hang();
       break;
     case 'hang':
+      hang();
+      break;
+    case 'hangUntilTerm':
+      process.on('SIGTERM', () => process.exit(1));
       hang();
       break;
     case 'flood':

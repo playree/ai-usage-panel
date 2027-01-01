@@ -23,6 +23,8 @@ export type RunResult = {
   spawnErrorCode: string | null;
   timedOut: boolean;
   overflowed: boolean;
+  /** Whether it was told to end while it ran (timeout, too much output, stop()). It may still exit with a code. */
+  stopped: boolean;
 };
 
 export type RunOptions = {
@@ -100,6 +102,7 @@ export class ProcessRunner {
         spawnErrorCode: spawnCode(error),
         timedOut: false,
         overflowed: false,
+        stopped: false,
       });
     }
     const chunks: Buffer[] = [];
@@ -109,6 +112,7 @@ export class ProcessRunner {
     let stderrTail = '';
     let timedOut = false;
     let overflowed = false;
+    let stopped = false;
     let spawnErrorCode: string | null = null;
     let stop = (_killTimeoutMs: number): void => undefined;
 
@@ -137,11 +141,13 @@ export class ProcessRunner {
           spawnErrorCode,
           timedOut,
           overflowed,
+          stopped,
         });
       };
       // SIGTERM first, then SIGKILL, and stop waiting even if the pipes stay open.
       stop = (killTimeoutMs: number): void => {
         if (finished || killTimer !== undefined) return;
+        if (isRunning(child)) stopped = true;
         child.kill('SIGTERM');
         killTimer = setTimeout(() => {
           if (isRunning(child)) child.kill('SIGKILL');

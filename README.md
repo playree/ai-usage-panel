@@ -92,7 +92,7 @@ How it reads the usage:
 - The extension uses the official Antigravity CLI with the sign-in you already have. It runs `agy usage --json` in the background, and sends no prompt.
 - The extension runs it without a shell, from a folder outside your workspace, and with the automatic update of the CLI turned off for that run.
 - Even in the `auto` mode, it is not read automatically within 5 minutes of the last read. Reads that failed and reads in other windows on the same machine count too. A manual refresh always reads.
-- After each run, the extension checks that the output is that of the `usage` command, with zero turns and zero tokens. If it cannot confirm that, it pauses the automatic refresh of Antigravity in every window until a manual refresh in any window confirms it.
+- After each run, the extension checks that the output is that of the `usage` command, with zero turns and zero tokens. If it cannot confirm that, or the run did not finish (it timed out, or VS Code was closed while it ran), it pauses the automatic refresh of Antigravity in every window until a manual refresh in any window confirms it. A run that ends with an error and prints nothing, as it does offline or when you are signed out, does not pause it.
 
 What it shows:
 

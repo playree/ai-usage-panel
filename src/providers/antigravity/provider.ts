@@ -191,8 +191,9 @@ export class AntigravityProvider extends ProviderBase {
           const lastRunAtMs = await guard.lastRunAtMs();
           if (lastRunAtMs !== null && Math.abs(this.now() - lastRunAtMs) < MIN_AUTO_INTERVAL_MS) return { lastRunAtMs };
         }
-        // A failed read retains the displayed limits. First apply any sign-out since they were read.
-        if (this.currentState.snapshot !== null) await this.loadCached();
+        // A failed read keeps what is shown, and the older cache is ignored from then on. First apply what other windows
+        // have read since: newer limits or a sign-out.
+        await this.loadCached();
         if (cannotLaunch()) throw new InterruptedError();
         onReading?.();
         const executable = this.requireExecutable(await this.options.findExecutable());
@@ -225,18 +226,22 @@ export class AntigravityProvider extends ProviderBase {
         const usage = await this.processes.run(executable.path, [...USAGE_ARGS], directory.path, this.usageTimeoutMs, {
           stopOnRestart: false,
         });
-        const finished = usage.code !== null && !usage.timedOut && !usage.overflowed;
+        // A run that was stopped may have gone on to use the limits, even if it then exits with a code.
+        const finished = usage.code !== null && !usage.stopped;
         const output = parseUsageOutput(usage.stdout);
         const unverified =
           output.kind === 'unverified'
             ? output.reason
             : usage.overflowed
               ? 'too much output'
-              : output.kind === 'none' && finished && usage.code === 0
-                ? 'no output'
-                : null;
-        // No output on a failed run is normal offline. It cannot lift an earlier stop.
-        if (unverified === null && (!wasStopped || (output.kind === 'verified' && finished))) {
+              : !finished && usage.spawnErrorCode === null
+                ? 'the process did not finish'
+                : output.kind === 'none' && usage.code === 0
+                  ? 'no output'
+                  : null;
+        // A run that ends by itself with an error and no output is normal offline. It cannot lift an earlier stop, and
+        // neither can a CLI that did not start.
+        if (unverified === null && (!wasStopped || output.kind === 'verified')) {
           await guard.clearPending();
           stopped = false;
         }
@@ -289,10 +294,9 @@ export class AntigravityProvider extends ProviderBase {
         return failed(
           `agy usage was not confirmed to have used none of the limits (${unverified}; exit: ${exit}). `
             + 'The automatic refresh is stopped until you refresh manually',
-          'antigravityVerification',
+          usage.timedOut && output.kind !== 'unverified' ? 'antigravityTimeout' : 'antigravityVerification',
         );
       }
-      if (usage.timedOut) return failed('agy usage timed out', 'antigravityTimeout');
       if (output.kind !== 'verified') {
         if (signedOutAtMs !== null) return settle({ status: 'unauthenticated', snapshot: null, lastAttemptAtMs: signedOutAtMs });
         if (finished && cannotLaunch()) return null;

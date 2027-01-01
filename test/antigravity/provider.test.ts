@@ -197,6 +197,18 @@ describe('AntigravityProvider', () => {
     expect(other.provider.currentState).toMatchObject({ status: 'error', snapshot: null });
   });
 
+  it('keeps the limits another window has read since a sign-out when a later refresh fails', async () => {
+    const h = createHarness({ mode: 'signedOut' });
+    await h.provider.refresh();
+    now += 1000;
+    await createHarness().provider.refresh();
+    now += 1000;
+    h.set('offline');
+    await h.provider.refresh();
+    expect(h.provider.currentState).toMatchObject({ status: 'error', issue: 'antigravityReadFailed', snapshot: cached });
+    expect(h.provider.currentState.snapshot?.windows).toHaveLength(4);
+  });
+
   it('drops invalidated limits even if the sign-out is loaded after a more recent error', async () => {
     const first = createHarness();
     let readable = true;
@@ -249,12 +261,11 @@ describe('AntigravityProvider', () => {
     expect(cached).toBeNull();
   });
 
-  it('stops a run that does not end, without stopping the automatic refresh', async () => {
+  it('stops a run that does not end', async () => {
     const h = createHarness({ mode: 'hang', usageTimeoutMs: 500 });
-    expect(await h.provider.refreshOutcome()).toBe('failure');
-    expect(h.provider.currentState.issue).toBe('antigravityTimeout');
+    expect(await h.provider.refreshOutcome()).toBe('halt');
+    expect(h.provider.currentState).toMatchObject({ issue: 'antigravityTimeout', autoRefreshStopped: true });
     expect(h.children.every((child) => child.exitCode !== null || child.signalCode !== null)).toBe(true);
-    expect(await h.guard.isPending()).toBe(false);
   });
 
   it('reads the answer of a CLI that has ended although its pipes stay open', async () => {
@@ -319,6 +330,37 @@ describe('AntigravityProvider', () => {
         expectNoSecrets(h);
       },
     );
+
+    it.each(['hang', 'hangUntilTerm', 'hangAfterOutput'])(
+      'stops the automatic refresh of every window after a run that did not finish (%s)',
+      async (mode) => {
+        const h = createHarness({ mode, usageTimeoutMs: 1500 });
+        expect(await h.provider.refreshOutcome('auto')).toBe('halt');
+        expect(h.provider.currentState).toMatchObject({ issue: 'antigravityTimeout', autoRefreshStopped: true });
+        now += MIN_AUTO_INTERVAL_MS;
+        const other = createHarness();
+        expect(await other.provider.refreshOutcome('auto')).toBe('halt');
+        expect(other.runs).toEqual([]);
+        expect(await other.provider.refreshOutcome('manual')).toBe('success');
+        expect(await h.guard.isPending()).toBe(false);
+      },
+    );
+
+    it('does not stop the automatic refresh when the CLI ends with an error and no output, or does not start', async () => {
+      const offline = createHarness({ mode: 'offline' });
+      expect(await offline.provider.refreshOutcome('auto')).toBe('failure');
+      expect(await offline.guard.isPending()).toBe(false);
+
+      const broken = createHarness({
+        spawn: (_command, args, options) =>
+          args[0] === 'usage'
+            ? (spawn(join(root, 'missing'), args, options) as CliChild)
+            : (spawn(process.execPath, [FAKE_AGY, ...args], options) as CliChild),
+      });
+      await broken.provider.refresh();
+      expect(broken.provider.currentState).toMatchObject({ status: 'notConfigured', issue: 'cliStart' });
+      expect(await broken.guard.isPending()).toBe(false);
+    });
 
     it.each(['offline', 'hangAfterOutput'])('stays stopped when the manual refresh cannot be verified either (%s)', async (mode) => {
       const h = createHarness({ mode: 'consumed', usageTimeoutMs: 1500 });
@@ -476,15 +518,21 @@ describe('AntigravityProvider', () => {
       expect(next.provider.currentState.snapshot?.windows).toHaveLength(4);
     });
 
-    it('is ended by dispose, without stopping the automatic refresh', async () => {
-      const h = createHarness({ mode: 'hang' });
+    it.each(['hang', 'hangUntilTerm'])('is ended by dispose, and is then not read automatically (%s)', async (mode) => {
+      const h = createHarness({ mode, disposeGraceMs: 1000, killTimeoutMs: 1000 });
       const outcome = h.provider.refreshOutcome('auto');
       await waitFor(() => h.runs.length === 2);
       await h.provider.dispose();
       expect(await outcome).toBe('interrupted');
       const child = h.children[1];
       expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
-      expect(existsSync(join(root, 'state', 'antigravity-usage.pending'))).toBe(false);
+      expect(existsSync(join(root, 'state', 'antigravity-usage.pending'))).toBe(true);
+      now += MIN_AUTO_INTERVAL_MS;
+      const next = createHarness();
+      expect(await next.provider.refreshOutcome('auto')).toBe('halt');
+      expect(next.runs).toEqual([]);
+      expect(await next.provider.refreshOutcome('manual')).toBe('success');
+      expect(await next.guard.isPending()).toBe(false);
     });
   });
 });
