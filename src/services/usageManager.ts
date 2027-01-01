@@ -17,6 +17,8 @@ export type UsageView = {
   refreshing: Record<Provider, boolean>;
   /** Whether the provider is turned on (`aiUsagePanel.<provider>.enabled`): one that is off is not shown. */
   enabled: Record<Provider, boolean>;
+  /** Whether the usage is refreshed automatically (`aiUsagePanel.refreshMode`), not only on demand. */
+  automatic: boolean;
 };
 
 /** Told when a shown run of a provider's scheduler starts and ends, for the output channel. */
@@ -30,6 +32,7 @@ export class UsageManager {
   private readonly subscriptions: Array<{ dispose(): void }>;
   private readonly running: Record<Provider, number> = { claude: 0, codex: 0 };
   private readonly enabled: Record<Provider, boolean> = { claude: true, codex: true };
+  private automatic = true;
   private manualRefresh: Promise<void> | null = null;
   private disposed = false;
 
@@ -55,6 +58,7 @@ export class UsageManager {
       states: { claude: this.sources.claude.currentState, codex: this.sources.codex.currentState },
       refreshing: { claude: this.running.claude > 0, codex: this.running.codex > 0 },
       enabled: { ...this.enabled },
+      automatic: this.automatic,
     };
   }
 
@@ -62,6 +66,13 @@ export class UsageManager {
   setEnabled(provider: Provider, enabled: boolean): void {
     if (this.enabled[provider] === enabled) return;
     this.enabled[provider] = enabled;
+    this.fire();
+  }
+
+  /** Tells the views whether the usage is refreshed automatically. The schedulers are changed by the caller. */
+  setAutomatic(automatic: boolean): void {
+    if (this.automatic === automatic) return;
+    this.automatic = automatic;
     this.fire();
   }
 

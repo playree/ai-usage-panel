@@ -35,17 +35,21 @@ export type NoticeModel = {
   actions: NoticeActionModel[];
 };
 
+/** What the button of the welcome block does: open the settings, or refresh every provider that is on. */
+export type WelcomeAction = 'openSettings' | 'refreshAll';
+
 /**
  * Shown above the cards (or in their place):
  * - `setup`: no CLI of a provider that is on can be used yet, typically at the first start.
  * - `noneEnabled`: both providers are turned off in the settings: no card is shown.
+ * - `notRead`: the usage is read only on demand and has never been read.
  */
 export type WelcomeModel = {
-  kind: 'setup' | 'noneEnabled';
+  kind: 'setup' | 'noneEnabled' | 'notRead';
   title: string;
   message: string;
-  /** The label of the button that opens the settings; null when there is none. */
-  settingsLabel: string | null;
+  /** The button, which sends the message of its action; null when there is none. */
+  button: { action: WelcomeAction; label: string } | null;
 };
 
 export type WindowModel = {
@@ -83,13 +87,14 @@ export type HostMessage = { type: 'update'; model: PanelModel };
 export type WebviewMessage =
   | { type: 'ready' }
   | { type: 'action'; provider: Provider; action: NoticeAction }
-  | { type: 'openSettings' };
+  | { type: WelcomeAction };
 
 export function isWebviewMessage(value: unknown): value is WebviewMessage {
   if (value === null || typeof value !== 'object' || !('type' in value)) return false;
   switch (value.type) {
     case 'ready':
     case 'openSettings':
+    case 'refreshAll':
       return true;
     case 'action':
       return (

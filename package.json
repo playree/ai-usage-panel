@@ -153,13 +153,28 @@
           "markdownDescription": "%config.codex.executablePath.description%",
           "order": 3
         },
+        "aiUsagePanel.refreshMode": {
+          "scope": "machine",
+          "type": "string",
+          "enum": [
+            "manual",
+            "auto"
+          ],
+          "default": "manual",
+          "markdownDescription": "%config.refreshMode.description%",
+          "markdownEnumDescriptions": [
+            "%config.refreshMode.manual.description%",
+            "%config.refreshMode.auto.description%"
+          ],
+          "order": 4
+        },
         "aiUsagePanel.refreshIntervalSeconds": {
           "type": "number",
           "default": 300,
           "minimum": 60,
           "maximum": 86400,
           "markdownDescription": "%config.refreshIntervalSeconds.description%",
-          "order": 4
+          "order": 5
         },
         "aiUsagePanel.staleAfterMinutes": {
           "type": "number",
@@ -167,7 +182,7 @@
           "minimum": 1,
           "maximum": 1440,
           "markdownDescription": "%config.staleAfterMinutes.description%",
-          "order": 5
+          "order": 6
         },
         "aiUsagePanel.percentDisplay": {
           "type": "string",
@@ -181,13 +196,13 @@
             "%config.percentDisplay.used.description%",
             "%config.percentDisplay.remaining.description%"
           ],
-          "order": 6
+          "order": 7
         },
         "aiUsagePanel.statusBar.enabled": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "%config.statusBar.enabled.description%",
-          "order": 7
+          "order": 8
         }
       }
     }

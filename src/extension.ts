@@ -7,7 +7,7 @@ import { ClaudeRunGuard } from './providers/claude/runGuard';
 import { CodexProvider } from './providers/codex/provider';
 import { findExecutable } from './providers/executable';
 import { defaultCacheDirectory, UsageCache } from './services/cache';
-import { RefreshScheduler, refreshIntervalMs } from './services/scheduler';
+import { RefreshScheduler, refreshIntervalMs, refreshMode } from './services/scheduler';
 import { UsageManager, type RunObserver } from './services/usageManager';
 import { stateKey, summarizeState } from './summary';
 import { percentDisplay, staleAfterMs, type PercentDisplay } from './time';
@@ -18,6 +18,7 @@ import { StatusBarController } from './view/statusBarController';
 const SECTION = 'aiUsagePanel';
 const CODEX_EXECUTABLE_PATH = 'codex.executablePath';
 const CLAUDE_EXECUTABLE_PATH = 'claude.executablePath';
+const REFRESH_MODE = 'refreshMode';
 const REFRESH_INTERVAL_SECONDS = 'refreshIntervalSeconds';
 const STALE_AFTER_MINUTES = 'staleAfterMinutes';
 const PERCENT_DISPLAY = 'percentDisplay';
@@ -35,6 +36,7 @@ const INSTALL_GUIDES: Readonly<Record<Provider, string>> = {
 const PROVIDER_ORDER = ['codex', 'claude'] as const satisfies readonly Provider[];
 /** Stop saved by the first implementation before unverified runs were recorded on disk. */
 const LEGACY_CLAUDE_HALT = 'claude.autoRefreshStopped';
+const REFRESH_COMMAND = 'aiUsagePanel.refresh';
 const REFRESHING_CONTEXT = 'aiUsagePanel.refreshing';
 
 let stopProviders: (() => Promise<void>) | undefined;
@@ -118,6 +120,11 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(log);
   log.info(`Activated (version ${context.extension.packageJSON.version})`);
 
+  const configuration = (): vscode.WorkspaceConfiguration => vscode.workspace.getConfiguration(SECTION);
+  /** Whether the usage is read at startup and at the interval. If not, no CLI is started until the user refreshes. */
+  const isAutomatic = (): boolean => refreshMode(userSetting(REFRESH_MODE)) === 'auto';
+  log.info(`Refresh mode: ${isAutomatic() ? 'auto' : 'manual'}`);
+
   const cache = new UsageCache(defaultCacheDirectory());
   const globalStorage = context.globalStorageUri.fsPath;
   const codex = new CodexProvider({
@@ -127,6 +134,7 @@ export function activate(context: vscode.ExtensionContext): void {
     findExecutable: () => findUserExecutable('codex', CODEX_EXECUTABLE_PATH),
     cache,
     log,
+    isAutomatic,
   });
   const claude = new ClaudeProvider({
     globalStorage,
@@ -134,6 +142,7 @@ export function activate(context: vscode.ExtensionContext): void {
     findExecutable: () => findUserExecutable('claude', CLAUDE_EXECUTABLE_PATH),
     cache,
     log,
+    isAutomatic,
     runGuard: claudeRunGuard(new ClaudeRunGuard(cache.directory), context.globalState),
   });
   context.subscriptions.push(
@@ -146,12 +155,17 @@ export function activate(context: vscode.ExtensionContext): void {
     () => Promise.all([codexScheduler.refresh('manual'), claudeScheduler.refresh('manual')]),
     runLogger(log),
   );
-  const configuration = (): vscode.WorkspaceConfiguration => vscode.workspace.getConfiguration(SECTION);
+  manager.setAutomatic(isAutomatic());
   const isEnabled = (provider: Provider): boolean => configuration().get<boolean>(ENABLED_SETTINGS[provider], true) !== false;
   const staleAfter = (): number => staleAfterMs(configuration().get(STALE_AFTER_MINUTES));
   const display = (): PercentDisplay => percentDisplay(configuration().get(PERCENT_DISPLAY));
   const interval = (): number => refreshIntervalMs(configuration().get(REFRESH_INTERVAL_SECONDS));
-  const codexScheduler = new RefreshScheduler(manager.track('codex', () => codex.refreshOutcome()), interval());
+  const codexScheduler = new RefreshScheduler(
+    manager.track('codex', (trigger) => codex.refreshOutcome(trigger)),
+    interval(),
+    undefined,
+    isAutomatic(),
+  );
   // An automatic refresh of Claude does not run while it is stopped (see ClaudeProvider): only a manual one resumes it.
   const claudeScheduler = new RefreshScheduler(
     manager.track(
@@ -160,6 +174,8 @@ export function activate(context: vscode.ExtensionContext): void {
       (trigger) => trigger === 'manual' || claude.currentState.autoRefreshStopped !== true,
     ),
     interval(),
+    undefined,
+    isAutomatic(),
   );
   // Called by deactivate() and by the disposal of the subscriptions: it runs once, and both wait for the same end.
   let stopping: Promise<void> | undefined;
@@ -179,21 +195,30 @@ export function activate(context: vscode.ExtensionContext): void {
     claude: { provider: claude, scheduler: claudeScheduler },
     codex: { provider: codex, scheduler: codexScheduler },
   } as const;
-  /** Stops a read that is running and reads again (a paused scheduler does not read). */
+  /**
+   * Stops a read that is running and reads again (a paused scheduler does not read, and in the manual mode only a
+   * manual read that was stopped runs again).
+   */
   const restart = (name: Provider): void => {
     const { provider, scheduler } = providers[name];
     void provider.restart().then(() => scheduler.refreshAgain());
   };
-  /** Reads the cached values, then refreshes at once and at the interval, unless the provider was turned off meanwhile. */
+  /**
+   * Reads the cached values, then refreshes at once and at the interval (only in the automatic mode), unless the
+   * provider was turned off meanwhile.
+   */
   const start = (name: Provider): Promise<void> => {
     const { provider, scheduler } = providers[name];
-    return provider
-      .loadCached()
-      .catch(() => undefined)
-      .then(() => {
-        if (!manager.view.enabled[name]) return;
-        return scheduler.isPaused ? scheduler.resume() : scheduler.refresh();
-      });
+    const cached = provider.loadCached().catch(() => undefined);
+    // Accept manual requests immediately, even while the cache is still loading after re-enabling a provider.
+    if (!isAutomatic()) {
+      void scheduler.resume();
+      return cached;
+    }
+    return cached.then(() => {
+      if (!manager.view.enabled[name]) return;
+      return scheduler.isPaused ? scheduler.resume() : scheduler.refresh();
+    });
   };
   /** Applies `aiUsagePanel.<provider>.enabled` and prevents further CLI launches when turned off. */
   const applyEnabled = (name: Provider): void => {
@@ -211,6 +236,15 @@ export function activate(context: vscode.ExtensionContext): void {
     } else {
       claude.cancelPendingLaunches();
     }
+  };
+  /** Applies `aiUsagePanel.refreshMode`. Turned to auto, every provider that is on is read at once. */
+  const applyRefreshMode = (): void => {
+    const automatic = isAutomatic();
+    if (automatic === manager.view.automatic) return;
+    log.info(`Refresh mode: ${automatic ? 'auto' : 'manual'}`);
+    manager.setAutomatic(automatic);
+    for (const name of PROVIDER_ORDER) void providers[name].scheduler.setAutomatic(automatic);
+    void codex.stopUnlessKept();
   };
   const runNoticeAction = (name: Provider, action: NoticeAction): void => {
     switch (action) {
@@ -240,17 +274,18 @@ export function activate(context: vscode.ExtensionContext): void {
   const refreshAll = (): Promise<void> => manager.refreshAll();
   context.subscriptions.push(
     manager.onDidChange(setRefreshingContext),
-    new StatusBarController(manager, SECTION, 'aiUsagePanel.openPanel', staleAfter, display),
+    new StatusBarController(manager, SECTION, 'aiUsagePanel.openPanel', REFRESH_COMMAND, staleAfter, display),
     vscode.window.registerWebviewViewProvider(
       PANEL_VIEW_ID,
       new UsagePanelProvider(context.extensionUri, manager, {
         runNoticeAction,
         openSettings: () => void openSettings(),
+        refreshAll: () => void refreshAll(),
         staleAfterMs: staleAfter,
         percentDisplay: display,
       }),
     ),
-    vscode.commands.registerCommand('aiUsagePanel.refresh', refreshAll),
+    vscode.commands.registerCommand(REFRESH_COMMAND, refreshAll),
     // Shown in place of the refresh button while a refresh runs; it is disabled, so it does nothing.
     vscode.commands.registerCommand('aiUsagePanel.refreshing', () => undefined),
     vscode.commands.registerCommand('aiUsagePanel.openPanel', () =>
@@ -258,11 +293,19 @@ export function activate(context: vscode.ExtensionContext): void {
     ),
     vscode.commands.registerCommand('aiUsagePanel.openSettings', openSettings),
     vscode.commands.registerCommand('aiUsagePanel.openDiagnostics', () => log.show()),
+    // In the manual mode, nothing else brings in the values that another window has read.
+    vscode.window.onDidChangeWindowState(({ focused }) => {
+      if (!focused || isAutomatic()) return;
+      for (const name of PROVIDER_ORDER) {
+        if (manager.view.enabled[name]) void providers[name].provider.loadCached().catch(() => undefined);
+      }
+    }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       restart('codex');
       restart('claude');
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration(`${SECTION}.${REFRESH_MODE}`)) applyRefreshMode();
       if (event.affectsConfiguration(`${SECTION}.${REFRESH_INTERVAL_SECONDS}`)) {
         codexScheduler.setIntervalMs(interval());
         claudeScheduler.setIntervalMs(interval());

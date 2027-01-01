@@ -13,6 +13,7 @@ Claude Code と Codex の利用枠（5 時間枠・週間枠）の使用量と�
   - 不明な値と、リセット時刻を過ぎてまだ取得し直していない値は `—` と表示します。
   - 取得から 15 分（`aiUsagePanel.staleAfterMinutes`）を過ぎた値は、先頭に `~` を付けます。
   - ツールチップには、各枠のリセット日時と残り時間を表示します。取得した時刻とエラーも表示します。
+  - ツールチップのリンクから、有効なサービスをすべて更新できます。
   - クリックするとパネルを開きます。
 - **パネル**（Activity Bar の AI Usage Panel）: Claude と Codex のカードを表示します。
   - 各カードには、5 時間枠と週間枠の使用量（`使用 22%` など）とバーを表示します。リセットまでの時間（リセット日時はツールチップ）と最終取得の時刻も表示します。
@@ -35,11 +36,11 @@ CLI のインストールとログインは、AI Usage Panel が動作するホ�
 
    CLI のインストール中に VS Code を開いていたときは、VS Code を完全に終了してから起動し直します。起動中の VS Code には、更新された PATH が反映されません。
 3. 拡張が動作するホストの PATH に CLI がないときは、`aiUsagePanel.claude.executablePath` か `aiUsagePanel.codex.executablePath` に絶対パスを設定します。ローカル側で動作する場合はユーザー設定、リモート側で動作する場合はリモート設定を使います。
-4. パネルを開きます。値を取得できないときは、その理由をカードに表示します。
+4. パネルを開いて更新します。値を取得できないときは、その理由をカードに表示します。
    - CLI が見つからない
    - ログインしていない
    - 利用枠のないログイン（API キーやサードパーティのプロバイダ）
-   - Claude の自動更新の停止
+   - Claude の自動更新の停止（`aiUsagePanel.refreshMode` が `auto` のときだけ）
 
    **AI Usage Panel: 診断ログを開く** でログを確認できます。
 
@@ -47,7 +48,10 @@ Claude や ChatGPT のデスクトップアプリのログインは使いませ�
 
 ## 利用枠の取得方法
 
-拡張は、各サービスの CLI を自身と同じホストで子プロセスとして実行します。起動時、`aiUsagePanel.refreshIntervalSeconds` 秒ごと（既定は 5 分）、**AI Usage Panel: 利用状況を更新** の実行時に取得します。
+拡張は、各サービスの CLI を自身と同じホストで子プロセスとして実行します。取得するタイミングは `aiUsagePanel.refreshMode` で選びます。
+
+- **`manual`**（既定）: 更新の操作をしたときだけ取得します。ステータスバーのツールチップ・パネル・**AI Usage Panel: 利用状況を更新** から更新できます。それまでは CLI を起動しません。起動時は前回の値を表示します。別のウィンドウで取得した値は、ウィンドウを切り替えたときに反映します。
+- **`auto`**: 更新の操作をしたときに加えて、起動時と `aiUsagePanel.refreshIntervalSeconds` 秒ごと（既定は 5 分）に取得します。
 
 ### Claude Code
 
@@ -65,7 +69,7 @@ Claude や ChatGPT のデスクトップアプリのログインは使いませ�
 ### Codex
 
 - Codex CLI のローカルの JSON-RPC サーバー `codex app-server` から、ログイン済みの認証のまま取得します。
-- 拡張がバックグラウンドで起動し、VS Code を開いている間は動かしたままにします。
+- 拡張がバックグラウンドで起動します。`manual` のときは、取得するたびに終了させます。`auto` のときは、VS Code を開いている間は動かしたままにします。
 - 利用枠があるのは ChatGPT でのログインだけです。未ログインや API キーでのログインのときは、その旨を表示します。
 
 ## 制約
@@ -95,7 +99,8 @@ Claude や ChatGPT のデスクトップアプリのログインは使いませ�
 | `aiUsagePanel.claude.executablePath` | （空） | Claude Code CLI の絶対パス。空のときは PATH から `claude` を探します（Claude Code 拡張に同梱の `claude` は使いません）。ユーザー設定の値だけを使います。ワークスペースの設定の値は無視します。 |
 | `aiUsagePanel.codex.enabled` | `true` | Codex の利用枠を読み取って表示します。オフのときは `codex` を起動しません。パネルとステータスバーにも Codex を表示しません。 |
 | `aiUsagePanel.codex.executablePath` | （空） | Codex CLI の絶対パス。空のときは PATH から `codex` を探します。ユーザー設定の値だけを使います。ワークスペースの設定の値は無視します。 |
-| `aiUsagePanel.refreshIntervalSeconds` | `300` | Claude と Codex の利用枠を読み取る間隔（秒）。最小は 60 で、小さい値は 60 として扱います。失敗が続いたときは、間隔の代わりに 1 分・2 分・4 分…と最大 30 分まで延ばしながら再試行します。Claude の読み取りが CLI の中で処理されたと確認できなかったときは、手動で更新するまで Claude を自動では読み取りません。 |
+| `aiUsagePanel.refreshMode` | `manual` | すべてのサービスの利用枠を読み取るタイミング。`manual` は更新の操作をしたときだけ、`auto` は加えて起動時と下の間隔ごとに読み取ります。ユーザー設定の値だけを使い、ワークスペースの設定は無視します。 |
+| `aiUsagePanel.refreshIntervalSeconds` | `300` | `auto` のときに、Claude と Codex の利用枠を読み取る間隔（秒）。最小は 60 で、小さい値は 60 として扱います。失敗が続いたときは、間隔の代わりに 1 分・2 分・4 分…と最大 30 分まで延ばしながら再試行します。Claude の読み取りが CLI の中で処理されたと確認できなかったときは、手動で更新するまで Claude を自動では読み取りません。 |
 | `aiUsagePanel.staleAfterMinutes` | `15` | 最後に読み取った値を古い値として表示するまでの時間（分）。 |
 | `aiUsagePanel.percentDisplay` | `used` | パーセントで表示する内容。`used` は使用量（`使用 22%` など）、`remaining` は残量（`残り 78%` など）。バーの色はどちらでも同じです。 |
 | `aiUsagePanel.statusBar.enabled` | `true` | ステータスバーに利用枠を表示します。 |
@@ -104,7 +109,7 @@ Claude や ChatGPT のデスクトップアプリのログインは使いませ�
 
 - **AI Usage Panel: 利用状況を更新**（`aiUsagePanel.refresh`）: 有効なプロバイダをすべて更新します。
   - カード内の更新ボタンは、そのカードのプロバイダだけを更新します。
-  - Claude のコマンドが CLI の中で処理されたと確認できたら、自動更新も再開します。
+  - `auto` のときは、Claude のコマンドが CLI の中で処理されたと確認できたら、自動更新も再開します。
   - 更新中にもう一度実行した場合は、実行中の更新の終わりを待ちます。
 - **AI Usage Panel: パネルを開く**（`aiUsagePanel.openPanel`）: パネルを開きます。
 - **AI Usage Panel: 診断ログを開く**（`aiUsagePanel.openDiagnostics`）: 出力パネルの「AI Usage Panel」チャネルを開きます。

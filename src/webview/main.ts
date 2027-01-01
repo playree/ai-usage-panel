@@ -151,11 +151,12 @@ function renderWelcome(welcome: WelcomeModel): HTMLElement {
   const title = element('h2', 'welcome-title', welcome.title);
   title.id = 'welcome-title';
   section.append(title, element('p', 'welcome-message', welcome.message));
-  if (welcome.settingsLabel !== null) {
-    const button = element('button', 'welcome-button', welcome.settingsLabel);
+  if (welcome.button !== null) {
+    const { action, label } = welcome.button;
+    const button = element('button', 'welcome-button', label);
     button.type = 'button';
-    button.dataset.focusKey = 'welcome:settings';
-    button.addEventListener('click', () => post({ type: 'openSettings' }));
+    button.dataset.focusKey = `welcome:${action}`;
+    button.addEventListener('click', () => post({ type: action }));
     section.append(button);
   }
   return section;

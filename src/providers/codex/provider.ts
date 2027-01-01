@@ -1,7 +1,7 @@
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from 'node:child_process';
 import { errorCode } from '../../errors';
 import type { ProviderIssue, ProviderState } from '../../model';
-import type { RefreshOutcome } from '../../services/scheduler';
+import type { RefreshOutcome, RefreshTrigger } from '../../services/scheduler';
 import {
   cliStartFailure,
   executableProblem,
@@ -20,9 +20,10 @@ import { prepareWorkDirectory, type WorkDirectory } from '../workDirectory';
 
 /*
  * Reads the Codex rate limits from `codex app-server`, the local JSON-RPC server of the Codex CLI, started as a child
- * process with the sign-in the CLI already has. The process is kept between refreshes (so that it can send
- * `account/rateLimits/updated`) and stopped when it fails, when the sign-in cannot read limits (so that a new sign-in is
- * picked up by the next start) and when the extension stops.
+ * process with the sign-in the CLI already has. While the usage is refreshed automatically, the process is kept between
+ * refreshes (so that it can send `account/rateLimits/updated`); otherwise it is stopped after each read. It is also
+ * stopped when it fails, when the sign-in cannot read limits (so that a new sign-in is picked up by the next start) and
+ * when the extension stops.
  *
  * Only initialize, initialized, account/read and account/rateLimits/read are sent: no thread or turn is started, so
  * reading the limits does not use them. Responses, notifications and stderr hold account identifiers and paths: they
@@ -47,6 +48,8 @@ export type CodexProviderOptions = {
   findExecutable: () => Promise<ExecutableResult>;
   cache: UsageCacheLike;
   log: Logger;
+  /** Whether automatic launches are allowed and the process is kept between reads. */
+  isAutomatic?: () => boolean;
   spawn?: SpawnAppServer;
   now?: () => number;
   requestTimeoutMs?: number;
@@ -88,6 +91,8 @@ export class CodexProvider extends ProviderBase {
   private readonly stderr = { lines: 0, errors: 0, warnings: 0, tail: '' };
   /** Increased by restart(), so that a refresh that started before it does not keep or report the old process. */
   private generation = 0;
+  /** The number of reads that are running. */
+  private reading = 0;
   private readonly spawn: SpawnAppServer;
   private readonly now: () => number;
   private readonly requestTimeoutMs: number;
@@ -103,26 +108,27 @@ export class CodexProvider extends ProviderBase {
 
   /** Reads the limits now. Never throws: a failure is the `error` status, which the scheduler backs off from. */
   async refresh(): Promise<ProviderState> {
-    return (await this.attempt()) ?? this.currentState;
+    return (await this.attempt('manual')) ?? this.currentState;
   }
 
   /**
    * Reads the limits now, for the scheduler: `interrupted` when restart() or dispose() overtook the read, which is
    * neither a success nor a failure (the state stays as it was, possibly an earlier `error`).
    */
-  async refreshOutcome(): Promise<RefreshOutcome> {
-    const state = await this.attempt();
+  async refreshOutcome(trigger: RefreshTrigger = 'manual'): Promise<RefreshOutcome> {
+    const state = await this.attempt(trigger);
     if (state === null) return 'interrupted';
     return state.status === 'error' ? 'failure' : 'success';
   }
 
   /** One read. Null when it was overtaken by restart() or dispose(): its result is dropped. */
-  private async attempt(): Promise<ProviderState | null> {
+  private async attempt(trigger: RefreshTrigger): Promise<ProviderState | null> {
     if (this.disposed) return null;
     const attemptAtMs = this.now();
     const generation = this.generation;
+    this.reading++;
     try {
-      const session = await this.ensureSession(generation);
+      const session = await this.ensureSession(generation, trigger);
       if (generation !== this.generation || this.disposed) throw new RestartedError();
       const account = await session.client.request(
         'account/read',
@@ -149,8 +155,19 @@ export class CodexProvider extends ProviderBase {
     } catch (error) {
       return this.fail(error, attemptAtMs, generation);
     } finally {
+      this.reading--;
       this.logStderr();
+      await this.stopUnlessKept();
     }
+  }
+
+  /**
+   * Stops the process when it is not to be kept and no read is using it: after a read, and when the caller calls it
+   * because `isAutomatic` has changed. The next read waits for its end and starts a new one.
+   */
+  async stopUnlessKept(): Promise<void> {
+    if (this.reading > 0 || this.options.isAutomatic?.() !== false) return;
+    await this.stopSession();
   }
 
   /**
@@ -229,7 +246,9 @@ export class CodexProvider extends ProviderBase {
     });
   }
 
-  private async ensureSession(generation: number): Promise<Session> {
+  private async ensureSession(generation: number, trigger: RefreshTrigger): Promise<Session> {
+    const cannotLaunch = (): boolean =>
+      generation !== this.generation || this.disposed || (trigger === 'auto' && this.options.isAutomatic?.() === false);
     const current = this.session;
     if (current !== null && !current.client.closed) {
       await current.ready;
@@ -238,7 +257,7 @@ export class CodexProvider extends ProviderBase {
     await this.stopSession();
 
     const executable = await this.options.findExecutable();
-    if (generation !== this.generation || this.disposed) throw new RestartedError();
+    if (cannotLaunch()) throw new RestartedError();
     this.warnIgnoredSetting(executable);
     if (executable.kind !== 'found') {
       const { detail, issue } = executableProblem('codex', executable);
@@ -251,7 +270,7 @@ export class CodexProvider extends ProviderBase {
     }
     let session: Session;
     try {
-      if (generation !== this.generation || this.disposed) throw new RestartedError();
+      if (cannotLaunch()) throw new RestartedError();
       session = this.startSession(executable, workDirectory);
     } catch (error) {
       await this.cleanupWorkDirectory(workDirectory, CLEANUP_FAILURE);

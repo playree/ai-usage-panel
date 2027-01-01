@@ -48,6 +48,17 @@ describe('UsageManager', () => {
     expect(manager.view.states.codex).toBe(ok);
   });
 
+  it('tells the views when the refresh mode changes', () => {
+    const manager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, async () => undefined);
+    const listener = vi.fn();
+    manager.onDidChange(listener);
+    expect(manager.view.automatic).toBe(true);
+    manager.setAutomatic(false);
+    manager.setAutomatic(false);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener.mock.calls[0][0].automatic).toBe(false);
+  });
+
   it('shows a provider as refreshing while its run is going on', async () => {
     const manager = new UsageManager({ claude: new FakeSource(), codex: new FakeSource() }, async () => undefined);
     const seen: boolean[] = [];

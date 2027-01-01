@@ -129,6 +129,7 @@ const VIEW: UsageView = {
   },
   refreshing: { claude: false, codex: false },
   enabled: { claude: true, codex: true },
+  automatic: false,
 };
 
 function escapeHtml(text: string): string {

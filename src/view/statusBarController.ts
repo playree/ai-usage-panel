@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { PROVIDERS } from '../model';
 import type { UsageManager } from '../services/usageManager';
 import { dateTimeFormatter, type PercentDisplay } from '../time';
-import { nextTextChangeMs, statusBarText, statusBarTooltip } from './statusBar';
+import { nextTextChangeMs, refreshingIcon, refreshLink, statusBarText, statusBarTooltip } from './statusBar';
 
 const MINUTE_MS = 60_000;
 export const STATUS_BAR_ENABLED = 'statusBar.enabled';
@@ -22,6 +22,8 @@ export class StatusBarController implements vscode.Disposable {
     private readonly manager: UsageManager,
     private readonly section: string,
     openPanelCommand: string,
+    /** The command of the refresh link in the tooltip. */
+    private readonly refreshCommand: string,
     /** `aiUsagePanel.staleAfterMinutes` in milliseconds. The caller redraws the views when it changes. */
     private readonly staleAfterMs: () => number,
     /** `aiUsagePanel.percentDisplay`. The caller redraws the views when it changes. */
@@ -76,14 +78,19 @@ export class StatusBarController implements vscode.Disposable {
     const staleAfterMs = this.staleAfterMs();
     const display = this.percentDisplay();
     const text = statusBarText(view, now, staleAfterMs, providers, display);
-    this.item.text = text;
+    this.item.text = `${refreshingIcon(view, providers)}${text}`;
     // The text does not say whether the numbers are used or left: the label does.
     const kind = display === 'used' ? vscode.l10n.t('Used') : vscode.l10n.t('Remaining');
     this.item.accessibilityInformation = { label: `AI Usage Panel ${kind} ${text}` };
     const tooltip = new vscode.MarkdownString(
-      statusBarTooltip(view, now, vscode.l10n.t, this.formatDateTime, staleAfterMs, providers, display),
+      [
+        statusBarTooltip(view, now, vscode.l10n.t, this.formatDateTime, staleAfterMs, providers, display),
+        refreshLink(view, vscode.l10n.t, this.refreshCommand, providers),
+      ].join('\n\n---\n\n'),
     );
     tooltip.supportThemeIcons = true;
+    // Names from the CLIs are escaped (see escapeMarkdown); even so, no other command can be run from the tooltip.
+    tooltip.isTrusted = { enabledCommands: [this.refreshCommand] };
     this.item.tooltip = tooltip;
     this.item.show();
     const next = nextTextChangeMs(view, now, staleAfterMs, providers);

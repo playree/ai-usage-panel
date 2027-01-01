@@ -138,11 +138,33 @@ function providerTooltip(
       : t('Last updated: {0}', formatRelative(observedAtMs, nowMs, t)) +
         (isStateStale(state, nowMs, staleAfterMs) ? ` · ${t('Stale')}` : '');
   const parts = [heading, lines.join('\n'), escapeMarkdown(updated)];
-  for (const notice of providerNotices(provider, state, t)) {
+  for (const notice of providerNotices(provider, state, t, view.automatic)) {
     parts.push(`$(warning) **${escapeMarkdown(notice.label)}**: ${escapeMarkdown(notice.message)}`);
     if (notice.detail !== '') parts.push(escapeMarkdown(notice.detail));
   }
   return parts.join('\n\n');
+}
+
+function isAnyRefreshing(view: UsageView, providers: readonly Provider[]): boolean {
+  return providers.some((provider) => view.refreshing[provider]);
+}
+
+/**
+ * The icon put before the text while a refresh asked for by the user runs: a tooltip that is open may not show it. An
+ * automatic refresh has none, so that the status bar does not move at every interval.
+ */
+export function refreshingIcon(view: UsageView, providers: readonly Provider[] = PROVIDERS): string {
+  return !view.automatic && isAnyRefreshing(view, providers) ? '$(sync~spin) ' : '';
+}
+
+/**
+ * The last line of the tooltip: a link that runs the refresh command, or that a refresh is running. The tooltip must
+ * trust that command, and only that one.
+ */
+export function refreshLink(view: UsageView, t: Translate, command: string, providers: readonly Provider[] = PROVIDERS): string {
+  return isAnyRefreshing(view, providers)
+    ? `$(sync~spin) ${escapeMarkdown(t('Refreshing…'))}`
+    : `[$(refresh) ${escapeMarkdown(t('Refresh'))}](command:${command})`;
 }
 
 /** The Markdown of the tooltip: every window with its reset date and time left, when it was read, and the errors. */

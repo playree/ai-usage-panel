@@ -124,7 +124,7 @@ function notConfiguredNotice(provider: Provider, state: ProviderState, detail: s
         : t('Install the Codex CLI, or set aiUsagePanel.codex.executablePath to its path.'),
       detail,
       null,
-      actions(t, 'install', 'executablePath', 'diagnostics'),
+      actions(t, 'install', 'executablePath', 'refresh', 'diagnostics'),
     );
   }
   return notice(
@@ -135,8 +135,8 @@ function notConfiguredNotice(provider: Provider, state: ProviderState, detail: s
     detail,
     null,
     state.issue !== undefined && SETTING_ISSUES.has(state.issue)
-      ? actions(t, 'executablePath', 'diagnostics')
-      : actions(t, 'diagnostics'),
+      ? actions(t, 'executablePath', 'refresh', 'diagnostics')
+      : actions(t, 'refresh', 'diagnostics'),
   );
 }
 
@@ -198,11 +198,14 @@ function statusNotice(provider: Provider, state: ProviderState, t: Translate): N
   }
 }
 
-/** Shows the current failure alongside the automatic refresh state when both apply. */
-export function providerNotices(provider: Provider, state: ProviderState, t: Translate): NoticeModel[] {
+/**
+ * Shows the current failure alongside the automatic refresh state when both apply. A stopped automatic refresh is told
+ * only while the usage is refreshed automatically.
+ */
+export function providerNotices(provider: Provider, state: ProviderState, t: Translate, automatic = true): NoticeModel[] {
   const status = statusNotice(provider, state, t);
   const notices = status === null ? [] : [status];
-  if (state.autoRefreshStopped === true) {
+  if (automatic && state.autoRefreshStopped === true) {
     notices.push({
       kind: 'stopped',
       label: t('Automatic refresh stopped'),
@@ -230,7 +233,7 @@ export function buildCard(provider: Provider, view: UsageView, t: Translate): Ca
     ),
     observedAtMs: state.snapshot?.observedAtMs ?? null,
     refreshing: view.refreshing[provider],
-    notices: providerNotices(provider, state, t),
+    notices: providerNotices(provider, state, t, view.automatic),
   };
 }
 
@@ -277,7 +280,7 @@ export function buildWelcome(view: UsageView, t: Translate): WelcomeModel | null
       kind: 'noneEnabled',
       title: t('Claude and Codex are turned off'),
       message: t('Turn on aiUsagePanel.claude.enabled or aiUsagePanel.codex.enabled in the settings to show their usage.'),
-      settingsLabel: t('Open Settings'),
+      button: { action: 'openSettings', label: t('Open Settings') },
     };
   }
   if (enabled.every((provider) => view.states[provider].status === 'notConfigured')) {
@@ -285,7 +288,19 @@ export function buildWelcome(view: UsageView, t: Translate): WelcomeModel | null
       kind: 'setup',
       title: t('Set up a CLI to get started'),
       message: t('AI Usage Panel reads the usage limits with the CLI of each service, using the sign-in you already have. Install the CLI of a service that is turned on and sign in with it: each card below tells what is missing.'),
-      settingsLabel: null,
+      button: null,
+    };
+  }
+  const neverRead = (provider: Provider): boolean => {
+    const state = view.states[provider];
+    return state.status === 'unknown' && state.snapshot === null && state.lastAttemptAtMs === null && !view.refreshing[provider];
+  };
+  if (!view.automatic && enabled.every(neverRead)) {
+    return {
+      kind: 'notRead',
+      title: t('The usage has not been read yet'),
+      message: t('The usage is read only when you refresh it. To read it automatically, set aiUsagePanel.refreshMode to auto in the settings.'),
+      button: { action: 'refreshAll', label: t('Refresh') },
     };
   }
   return null;
