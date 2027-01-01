@@ -48,9 +48,12 @@ const run = await new Promise((resolve) => {
   let timedOut = false;
   /** @type {NodeJS.Timeout | undefined} */
   let killTimer;
+  /** @type {NodeJS.Timeout | undefined} */
+  let drainTimer;
   const finish = (/** @type {Omit<typeof run, 'stdout' | 'stderr' | 'timedOut'>} */ outcome) => {
     clearTimeout(timer);
     clearTimeout(killTimer);
+    clearTimeout(drainTimer);
     // Let go of the pipes, which a descendant of agy may still hold open.
     child.stdout.destroy();
     child.stderr.destroy();
@@ -70,8 +73,17 @@ const run = await new Promise((resolve) => {
   child.stdout.on('data', (chunk) => (stdout += chunk));
   child.stderr.on('data', (chunk) => (stderr += chunk));
   child.on('error', (error) => finish({ code: null, signal: null, error: String(error) }));
+  // Once agy has ended, only its output is waited for, and not for long: an MCP server it started may hold the pipes.
+  child.on('exit', (code, signal) => {
+    clearTimeout(timer);
+    clearTimeout(killTimer);
+    drainTimer = setTimeout(() => finish({ code, signal, error: null }), 1000);
+  });
   child.on('close', (code, signal) => finish({ code, signal, error: null }));
 });
+
+// Saved first, so that an output of an unexpected form can be looked into.
+if (options.out) writeFileSync(options.out, run.stdout, { mode: 0o600, flag: 'wx' });
 
 /** @type {any} */
 let output = null;
@@ -80,6 +92,25 @@ try {
 } catch {
   // Nothing was printed (not signed in, no network), or it is not JSON.
 }
+
+/** @param {any} group */
+const summarizeGroup = (group) => ({
+  name: group?.name,
+  buckets: Array.isArray(group?.buckets)
+    ? group.buckets.map((/** @type {any} */ bucket) => ({
+        id: bucket?.id,
+        window: bucket?.window,
+        remaining_fraction: bucket?.remaining_fraction,
+        reset_time: bucket?.reset_time,
+        disabled: bucket?.disabled,
+      }))
+    : null,
+});
+const groups = output?.command?.data?.groups;
+/** Whether the groups, their buckets and the entries of both have the expected form. */
+const readable =
+  Array.isArray(groups) &&
+  groups.every((group) => Array.isArray(group?.buckets) && group.buckets.every((/** @type {any} */ bucket) => bucket !== null && typeof bucket === 'object'));
 
 const summary = {
   agy,
@@ -92,21 +123,11 @@ const summary = {
   total_tokens: output?.usage?.total_tokens ?? null,
   // True only when the answer is that of the usage command and it took no turn and no token.
   consumedNothing: output?.command?.name === 'usage' && output.num_turns === 0 && output.usage?.total_tokens === 0,
-  groups:
-    output?.command?.data?.groups?.map((/** @type {any} */ group) => ({
-      name: group.name,
-      buckets: group.buckets?.map((/** @type {any} */ { id, window, remaining_fraction, reset_time, disabled }) => ({
-        id,
-        window,
-        remaining_fraction,
-        reset_time,
-        disabled,
-      })),
-    })) ?? null,
+  // Null where the output does not have the expected form.
+  groups: Array.isArray(groups) ? groups.map(summarizeGroup) : null,
 };
 
-if (options.out) writeFileSync(options.out, run.stdout, { mode: 0o600, flag: 'wx' });
 process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
-if (run.code !== 0 || run.timedOut || summary.status !== 'SUCCESS' || !summary.consumedNothing || !summary.groups) {
+if (run.code !== 0 || run.timedOut || summary.status !== 'SUCCESS' || !summary.consumedNothing || !readable) {
   process.exitCode = 1;
 }
