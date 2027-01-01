@@ -56,7 +56,7 @@ function createHarness(
     cached?: UsageSnapshot;
     globalStorage?: string;
     workspaceFolders?: string[];
-    keepRunning?: () => boolean;
+    isAutomatic?: () => boolean;
   } = {},
 ): Harness {
   let mode = options.mode ?? 'ok';
@@ -91,7 +91,7 @@ function createHarness(
       info: (message) => logs.push(message),
       warn: (message) => logs.push(message),
     },
-    keepRunning: options.keepRunning,
+    isAutomatic: options.isAutomatic,
     spawn: options.spawn ?? fakeSpawn,
     requestTimeoutMs: 1000,
     killTimeoutMs: 200,
@@ -144,26 +144,47 @@ describe('CodexProvider', () => {
   });
 
   it('leaves no process after a read when it is not to be kept, and starts a new one for the next read', async () => {
-    const h = createHarness({ keepRunning: () => false });
+    const h = createHarness({ isAutomatic: () => false });
     for (let reads = 1; reads <= 2; reads++) {
       expect((await h.provider.refresh()).status).toBe('ok');
       expect(h.children).toHaveLength(reads);
-      await waitFor(() => !isAlive(h.children[reads - 1].pid));
+      expect(isAlive(h.children[reads - 1].pid)).toBe(false);
     }
     expect(h.provider.currentState.status).toBe('ok');
     expect(h.logs.filter((line) => /failed|exited/.test(line))).toEqual([]);
   });
 
+  it('drops an automatic launch if the mode changes during executable lookup', async () => {
+    let automatic = true;
+    const h = createHarness({
+      isAutomatic: () => automatic,
+      findExecutable: async () => {
+        automatic = false;
+        return FOUND;
+      },
+    });
+    expect(await h.provider.refreshOutcome('auto')).toBe('interrupted');
+    expect(h.spawns).toEqual([]);
+    expect(await h.provider.refreshOutcome('manual')).toBe('success');
+    expect(h.spawns).toHaveLength(1);
+  });
+
+  it('waits for a failed manual read to kill a process that ignores SIGTERM', async () => {
+    const h = createHarness({ mode: 'badJsonIgnoreSigterm', isAutomatic: () => false });
+    expect(await h.provider.refreshOutcome('manual')).toBe('failure');
+    expect(isAlive(h.children[0].pid)).toBe(false);
+  });
+
   it('stops an idle process when it is no longer to be kept, but not one that is reading', async () => {
     let keep = true;
-    const h = createHarness({ keepRunning: () => keep });
+    const h = createHarness({ isAutomatic: () => keep });
     await h.provider.refresh();
-    h.provider.stopUnlessKept();
+    await h.provider.stopUnlessKept();
     expect(isAlive(h.children[0].pid)).toBe(true);
 
     const reading = h.provider.refreshOutcome();
     keep = false;
-    h.provider.stopUnlessKept();
+    await h.provider.stopUnlessKept();
     expect(await reading).toBe('success');
     expect(h.children).toHaveLength(1);
     await waitFor(() => !isAlive(h.children[0].pid));
@@ -172,7 +193,7 @@ describe('CodexProvider', () => {
     await h.provider.refresh();
     expect(h.children).toHaveLength(2);
     keep = false;
-    h.provider.stopUnlessKept();
+    await h.provider.stopUnlessKept();
     await waitFor(() => !isAlive(h.children[1].pid));
   });
 

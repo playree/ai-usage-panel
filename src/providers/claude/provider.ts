@@ -52,6 +52,7 @@ export type ClaudeProviderOptions = {
   cache: UsageCacheLike;
   log: Logger;
   runGuard: Pick<ClaudeRunGuard, 'withLock' | 'isPending' | 'markPending' | 'clearPending'>;
+  isAutomatic?: () => boolean;
   spawn?: SpawnClaude;
   now?: () => number;
   /** How long `/usage` may run before it is stopped. */
@@ -229,7 +230,8 @@ export class ClaudeProvider extends ProviderBase {
     const generation = this.generation;
     const launchGeneration = this.launchGeneration;
     const overtaken = (): boolean => generation !== this.generation || this.disposed;
-    const cannotLaunch = (): boolean => overtaken() || launchGeneration !== this.launchGeneration;
+    const cannotLaunch = (): boolean =>
+      overtaken() || launchGeneration !== this.launchGeneration || (trigger === 'auto' && this.options.isAutomatic?.() === false);
     const guard = this.options.runGuard;
     let stopped = this.currentState.autoRefreshStopped === true;
     let usageStarted = false;

@@ -154,6 +154,7 @@
           "order": 3
         },
         "aiUsagePanel.refreshMode": {
+          "scope": "machine",
           "type": "string",
           "enum": [
             "manual",

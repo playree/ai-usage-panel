@@ -63,6 +63,7 @@ describe('package.json', () => {
   it('does not let a workspace set the CLI to run', () => {
     const properties = contributes.configuration.properties;
     expect(properties['aiUsagePanel.claude.executablePath'].scope).toBe('machine');
+    expect(properties['aiUsagePanel.refreshMode'].scope).toBe('machine');
     expect(properties['aiUsagePanel.codex.executablePath'].scope).toBe('machine');
   });
 

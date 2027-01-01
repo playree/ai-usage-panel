@@ -2,7 +2,7 @@
   "displayName": "AI Usage Panel",
   "description": "Shows the usage limits of Claude Code and Codex (5-hour and weekly) in VS Code.",
   "command.refresh.title": "Refresh Usage",
-  "config.refreshMode.description": "When to read the usage limits. Applies to every service.",
+  "config.refreshMode.description": "When to read the usage limits. Applies to every service. Workspace settings are ignored.",
   "config.refreshMode.manual.description": "Only when you refresh: from the tooltip of the status bar, the panel or the command **AI Usage Panel: Refresh Usage**. No CLI is started until then, and the values read last are shown.",
   "config.refreshMode.auto.description": "At startup and every `#aiUsagePanel.refreshIntervalSeconds#` seconds, as well as when you refresh.",
   "config.refreshIntervalSeconds.description": "How often to read the usage limits, in seconds (at least 60), when `#aiUsagePanel.refreshMode#` is `auto`. After failures in a row, it tries again after 1 minute, then 2, 4… up to 30 minutes, instead of the interval. If a Claude read cannot be confirmed to be handled locally, Claude is not read automatically again until a manual refresh.",

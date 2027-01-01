@@ -59,6 +59,7 @@ function createHarness(
     mode?: string;
     executable?: ExecutableResult;
     findExecutable?: () => Promise<ExecutableResult>;
+    isAutomatic?: () => boolean;
     spawn?: SpawnClaude;
     cached?: UsageSnapshot;
     overrideGuard?: Partial<ClaudeProviderOptions['runGuard']>;
@@ -90,6 +91,7 @@ function createHarness(
     return child;
   };
   const provider = new ClaudeProvider({
+    isAutomatic: options.isAutomatic,
     globalStorage: options.globalStorage ?? join(root, 'storage'),
     workspaceFolders: () => options.workspaceFolders ?? [],
     findExecutable: options.findExecutable ?? (async () => options.executable ?? FOUND),
@@ -622,6 +624,23 @@ describe('ClaudeProvider', () => {
     expect(await outcome).toBe('interrupted');
     expect(h.spawns.map(({ args }) => args)).toEqual([['--version']]);
     expect(await h.guard.isPending()).toBe(false);
+  });
+
+  it('skips /usage if automatic refresh is turned off after checking the version', async () => {
+    let automatic = true;
+    const h = createHarness({
+      isAutomatic: () => automatic,
+      overrideGuard: {
+        markPending: async () => {
+          await h.guard.markPending();
+          automatic = false;
+        },
+      },
+    });
+    expect(await h.provider.refreshOutcome('auto')).toBe('interrupted');
+    expect(h.spawns.map(({ args }) => args)).toEqual([['--version']]);
+    expect(await h.guard.isPending()).toBe(false);
+    expect(await h.provider.refreshOutcome('manual')).toBe('success');
   });
 
   it('drops a read overtaken by restart before /usage without stopping the automatic refresh', async () => {
