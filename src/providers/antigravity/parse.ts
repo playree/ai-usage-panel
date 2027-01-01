@@ -34,10 +34,18 @@ export type UsageOutput =
   | { kind: 'unverified'; reason: string }
   | { kind: 'verified'; succeeded: boolean; data: unknown };
 
+/** The JSON object printed: all of the output, or the only line that is one (the other lines are notices). */
+function findOutput(stdout: string): Record<string, unknown> | null {
+  const whole = parseJson(stdout);
+  if (whole !== undefined) return isRecord(whole) ? whole : null;
+  const objects = stdout.split('\n').map(parseJson).filter(isRecord);
+  return objects.length === 1 ? objects[0] : null;
+}
+
 export function parseUsageOutput(stdout: string): UsageOutput {
   if (stdout.trim() === '') return { kind: 'none' };
-  const output = parseJson(stdout);
-  if (!isRecord(output)) return { kind: 'unverified', reason: 'the output is not a JSON object' };
+  const output = findOutput(stdout);
+  if (output === null) return { kind: 'unverified', reason: 'the output is not a JSON object' };
   if (!isRecord(output.command) || output.command.name !== 'usage') {
     return { kind: 'unverified', reason: 'command.name is not usage' };
   }
@@ -60,7 +68,8 @@ function toResetMs(value: unknown): number | null {
 }
 
 /**
- * The windows of `command.data.groups[].buckets[]`, or null when there are none that can be read as such.
+ * The windows of `command.data.groups[].buckets[]`, or null when they cannot be read: no `groups`, or buckets of which
+ * none can be read. It is empty when there are no buckets, as on a plan whose groups only hold information.
  *
  * - The 5-hour and weekly windows of the Gemini models (`gemini-5h`, `gemini-weekly`) are the main ones. Those of the
  *   other models (`3p-5h`, `3p-weekly`) are kept in a bucket of their own, named after their group.
@@ -71,12 +80,16 @@ export function parseUsageData(data: unknown): UsageWindow[] | null {
   if (!isRecord(data) || !Array.isArray(data.groups)) return null;
   const seen = new Set<string>();
   const windows: UsageWindow[] = [];
+  let unreadable = 0;
   for (const group of data.groups) {
     if (!isRecord(group) || !Array.isArray(group.buckets)) continue;
     for (const item of group.buckets) {
-      if (!isRecord(item) || item.disabled === true) continue;
-      const id = toBucketId(item.id);
-      if (id === null || seen.has(id)) continue;
+      const id = isRecord(item) ? toBucketId(item.id) : null;
+      if (!isRecord(item) || id === null) {
+        unreadable++;
+        continue;
+      }
+      if (item.disabled === true || seen.has(id)) continue;
       seen.add(id);
       const known = typeof item.window === 'string' && Object.hasOwn(WINDOWS, item.window) ? WINDOWS[item.window] : undefined;
       let bucket: UsageBucket | null;
@@ -96,6 +109,7 @@ export function parseUsageData(data: unknown): UsageWindow[] | null {
       });
     }
   }
+  if (windows.length === 0 && unreadable > 0) return null;
   // The main windows first, and the 5-hour window of a group before its weekly one, as with the other providers.
   const rank = (window: UsageWindow): number => (window.bucket === null ? 0 : 1);
   const order = { fiveHour: 0, weekly: 1, other: 2 } as const;

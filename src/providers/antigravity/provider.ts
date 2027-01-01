@@ -226,7 +226,7 @@ export class AntigravityProvider extends ProviderBase {
           this.unsavedStop = true;
           await guard.markPending();
           this.unsavedStop = false;
-        } else if (output.kind === 'verified' && stopped) {
+        } else if (output.kind === 'verified' && finished && stopped) {
           await guard.clearPending();
           this.unsavedStop = false;
           stopped = false;

@@ -19,6 +19,12 @@ describe('parseUsageOutput', () => {
     expect(parseUsageOutput(JSON.stringify({ ...fixture, status: 'ERROR' }))).toMatchObject({ kind: 'verified', succeeded: false });
   });
 
+  it('ignores notices on separate lines', () => {
+    const line = JSON.stringify(fixture);
+    expect(parseUsageOutput(`Update available: 1.7.0\n${line}\n`)).toMatchObject({ kind: 'verified', succeeded: true });
+    expect(parseUsageOutput(`${line}\n${line}\n`)).toMatchObject({ kind: 'unverified' });
+  });
+
   it.each(['', ' \n'])('tells that nothing was printed (%j)', (stdout) => {
     expect(parseUsageOutput(stdout)).toEqual({ kind: 'none' });
   });
@@ -88,6 +94,12 @@ describe('parseUsageData', () => {
   it('skips what it cannot read and repeated limits', () => {
     const groups = [null, { name: 'x' }, { buckets: [null, { ...gemini, id: 'a b' }, { ...gemini, id: 5 }, gemini, { ...gemini, remaining_fraction: 0 }] }];
     expect(parseUsageData({ groups })).toMatchObject([{ id: 'antigravity:gemini-5h', usedPercent: 50 }]);
+  });
+
+  it('is null when there are limits but none can be read, and empty when there are none', () => {
+    expect(parseUsageData(data({ bucket_id: 'gemini-5h', window: '5h' }))).toBeNull();
+    expect(parseUsageData({ groups: [{ name: 'Shared pool', description: 'x' }] })).toEqual([]);
+    expect(parseUsageData({ groups: [] })).toEqual([]);
   });
 
   it.each([undefined, null, [], {}, { groups: {} }])('is null without groups (%j)', (value) => {

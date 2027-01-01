@@ -248,10 +248,10 @@ describe('AntigravityProvider', () => {
       },
     );
 
-    it('stays stopped when the manual refresh cannot be verified either', async () => {
-      const h = createHarness({ mode: 'consumed' });
+    it.each(['offline', 'hangAfterOutput'])('stays stopped when the manual refresh cannot be verified either (%s)', async (mode) => {
+      const h = createHarness({ mode: 'consumed', usageTimeoutMs: 1500 });
       await h.provider.refresh();
-      h.set('offline');
+      h.set(mode);
       expect(await h.provider.refreshOutcome('manual')).toBe('halt');
       expect(await h.guard.isPending()).toBe(true);
     });
