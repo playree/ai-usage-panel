@@ -56,6 +56,7 @@ function createHarness(
     cached?: UsageSnapshot;
     globalStorage?: string;
     workspaceFolders?: string[];
+    keepRunning?: () => boolean;
   } = {},
 ): Harness {
   let mode = options.mode ?? 'ok';
@@ -90,6 +91,7 @@ function createHarness(
       info: (message) => logs.push(message),
       warn: (message) => logs.push(message),
     },
+    keepRunning: options.keepRunning,
     spawn: options.spawn ?? fakeSpawn,
     requestTimeoutMs: 1000,
     killTimeoutMs: 200,
@@ -139,6 +141,39 @@ describe('CodexProvider', () => {
     ]);
     expect(h.logs.join('\n')).not.toMatch(/Ubuntu|codexHome|<codex-home>/);
     expectNoSecrets(h);
+  });
+
+  it('leaves no process after a read when it is not to be kept, and starts a new one for the next read', async () => {
+    const h = createHarness({ keepRunning: () => false });
+    for (let reads = 1; reads <= 2; reads++) {
+      expect((await h.provider.refresh()).status).toBe('ok');
+      expect(h.children).toHaveLength(reads);
+      await waitFor(() => !isAlive(h.children[reads - 1].pid));
+    }
+    expect(h.provider.currentState.status).toBe('ok');
+    expect(h.logs.filter((line) => /failed|exited/.test(line))).toEqual([]);
+  });
+
+  it('stops an idle process when it is no longer to be kept, but not one that is reading', async () => {
+    let keep = true;
+    const h = createHarness({ keepRunning: () => keep });
+    await h.provider.refresh();
+    h.provider.stopUnlessKept();
+    expect(isAlive(h.children[0].pid)).toBe(true);
+
+    const reading = h.provider.refreshOutcome();
+    keep = false;
+    h.provider.stopUnlessKept();
+    expect(await reading).toBe('success');
+    expect(h.children).toHaveLength(1);
+    await waitFor(() => !isAlive(h.children[0].pid));
+
+    keep = true;
+    await h.provider.refresh();
+    expect(h.children).toHaveLength(2);
+    keep = false;
+    h.provider.stopUnlessKept();
+    await waitFor(() => !isAlive(h.children[1].pid));
   });
 
   it('redacts directory names and a custom executable name from the configured path', async () => {

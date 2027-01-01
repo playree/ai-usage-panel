@@ -13,6 +13,7 @@ A VS Code extension that shows how much of the usage limits of Claude Code and C
   - A value that is unknown, or whose window has reset and has not been read again, is shown as `—`.
   - A value older than 15 minutes (`aiUsagePanel.staleAfterMinutes`) starts with `~`.
   - The tooltip has the reset date and the time left of every limit. It also has when the values were read, and any error.
+  - The tooltip also has a link to refresh the usage of every service that is turned on.
   - Click it to open the panel.
 - **Panel** (AI Usage Panel in the Activity Bar): a card for Claude and for Codex.
   - Each card shows the limit used (such as `22% used`) and a bar for the 5-hour and the weekly limit. It also shows the time until the reset (the reset date in the tooltip) and when the values were read.
@@ -35,11 +36,11 @@ Install the CLI and sign in on the host where AI Usage Panel runs. In Remote SSH
 
    If VS Code was open while you installed the CLI, quit VS Code completely and start it again: a running VS Code does not see the updated PATH.
 3. If the CLI is not on the extension host's PATH, set its absolute path in `aiUsagePanel.claude.executablePath` or `aiUsagePanel.codex.executablePath`. Use User settings for a local host and Remote settings for a remote host.
-4. Open the panel. If a value cannot be read, its card says why:
+4. Open the panel and refresh. If a value cannot be read, its card says why:
    - the CLI was not found,
    - it is not signed in,
    - the sign-in has no usage limits (an API key or a third-party provider),
-   - or the automatic refresh of Claude was stopped.
+   - or the automatic refresh of Claude was stopped (only when `aiUsagePanel.refreshMode` is `auto`).
 
    **AI Usage Panel: Open Diagnostics** shows the log.
 
@@ -47,7 +48,10 @@ The extension does not rely on the sign-in of the Claude or ChatGPT desktop apps
 
 ## How it gets the usage
 
-The extension runs each CLI as a child process on the same host as the extension. It reads the usage at startup, every `aiUsagePanel.refreshIntervalSeconds` seconds (5 minutes by default) and when you run **AI Usage Panel: Refresh Usage**.
+The extension runs each CLI as a child process on the same host as the extension. `aiUsagePanel.refreshMode` chooses when:
+
+- **`manual`** (the default): only when you refresh, from the tooltip of the status bar, the panel or **AI Usage Panel: Refresh Usage**. No CLI is started until then. At startup, the values read last are shown.
+- **`auto`**: also at startup and every `aiUsagePanel.refreshIntervalSeconds` seconds (5 minutes by default).
 
 ### Claude Code
 
@@ -65,7 +69,7 @@ The extension runs each CLI as a child process on the same host as the extension
 ### Codex
 
 - The extension reads the usage from `codex app-server`, the local JSON-RPC server of the Codex CLI, with the sign-in you already have.
-- It starts the server in the background and keeps it running while VS Code is open.
+- It starts the server in the background. In the `manual` mode, it stops the server after each read. In the `auto` mode, it keeps the server running while VS Code is open.
 - Only a ChatGPT sign-in has these limits. Signed out, or signed in with an API key, the extension shows that instead.
 
 ## Limitations
@@ -95,7 +99,8 @@ Changes take effect without restarting VS Code.
 | `aiUsagePanel.claude.executablePath` | (empty) | The absolute path of the Claude Code CLI. Leave empty to find `claude` on PATH (the copy inside the Claude Code extension is not used). Only the user settings are read. A value in workspace settings is ignored. |
 | `aiUsagePanel.codex.enabled` | `true` | Read and show the usage limits of Codex. When off, `codex` is not started. Codex is also left out of the panel and the status bar. |
 | `aiUsagePanel.codex.executablePath` | (empty) | The absolute path of the Codex CLI. Leave empty to find `codex` on PATH. Only the user settings are read. A value in workspace settings is ignored. |
-| `aiUsagePanel.refreshIntervalSeconds` | `300` | How often to read the usage limits of Claude and Codex, in seconds. The minimum is 60. A smaller value is read as 60. After failures in a row, it tries again after 1 minute, then 2, 4… up to 30 minutes, instead of the interval. If a Claude read cannot be confirmed to be handled locally, Claude is not read automatically again until a manual refresh. |
+| `aiUsagePanel.refreshMode` | `manual` | When to read the usage limits of every service: `manual` (only when you refresh) or `auto` (also at startup and at the interval below). |
+| `aiUsagePanel.refreshIntervalSeconds` | `300` | How often to read the usage limits of Claude and Codex in the `auto` mode, in seconds. The minimum is 60. A smaller value is read as 60. After failures in a row, it tries again after 1 minute, then 2, 4… up to 30 minutes, instead of the interval. If a Claude read cannot be confirmed to be handled locally, Claude is not read automatically again until a manual refresh. |
 | `aiUsagePanel.staleAfterMinutes` | `15` | After how many minutes the values read last are shown as stale. |
 | `aiUsagePanel.percentDisplay` | `used` | What the percentages show: `used` (how much is used, such as `22% used`) or `remaining` (how much is left, such as `78% left`). The colour of the bars is the same either way. |
 | `aiUsagePanel.statusBar.enabled` | `true` | Show the limits in the status bar. |
@@ -104,7 +109,7 @@ Changes take effect without restarting VS Code.
 
 - **AI Usage Panel: Refresh Usage** (`aiUsagePanel.refresh`): refreshes all enabled providers.
   - The refresh button in a card refreshes that provider only.
-  - A verified Claude refresh resumes its automatic refreshes.
+  - In the `auto` mode, a verified Claude refresh resumes its automatic refreshes.
   - While a refresh runs, running it again waits for that one instead of starting another.
 - **AI Usage Panel: Open Panel** (`aiUsagePanel.openPanel`): opens the panel.
 - **AI Usage Panel: Open Diagnostics** (`aiUsagePanel.openDiagnostics`): opens the "AI Usage Panel" channel in the Output panel.

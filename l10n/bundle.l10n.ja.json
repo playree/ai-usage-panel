@@ -68,6 +68,8 @@
   "Claude and Codex are turned off": "Claude と Codex がどちらもオフです",
   "Turn on aiUsagePanel.claude.enabled or aiUsagePanel.codex.enabled in the settings to show their usage.": "利用状況を表示するには、設定で aiUsagePanel.claude.enabled か aiUsagePanel.codex.enabled をオンにしてください。",
   "Open Settings": "設定を開く",
+  "The usage has not been read yet": "利用状況はまだ取得していません",
+  "The usage is read only when you refresh it. To read it automatically, set aiUsagePanel.refreshMode to auto in the settings.": "更新したときだけ利用状況を取得します。自動で取得するには、設定で aiUsagePanel.refreshMode を auto にしてください。",
   "Set up a CLI to get started": "CLI を準備してください",
   "AI Usage Panel reads the usage limits with the CLI of each service, using the sign-in you already have. Install the CLI of a service that is turned on and sign in with it: each card below tells what is missing.": "AI Usage Panel は、各サービスの CLI を使い、ログイン済みのアカウントで利用枠を読み取ります。オンにしているサービスの CLI をインストールしてログインしてください。足りないものは下の各カードに表示します。"
 }

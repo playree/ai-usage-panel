@@ -51,6 +51,7 @@ describe('package.json', () => {
       'aiUsagePanel.claude.executablePath': '',
       'aiUsagePanel.codex.enabled': true,
       'aiUsagePanel.codex.executablePath': '',
+      'aiUsagePanel.refreshMode': 'manual',
       'aiUsagePanel.refreshIntervalSeconds': 300,
       'aiUsagePanel.staleAfterMinutes': 15,
       'aiUsagePanel.percentDisplay': 'used',

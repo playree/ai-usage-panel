@@ -61,12 +61,12 @@ describe('providerNotices', () => {
   const notice = (overrides: Partial<ProviderState>): ProviderState => ({ ...EMPTY, lastAttemptAtMs: NOW, ...overrides });
 
   it.each([
-    ['claude', notice({ status: 'notConfigured', issue: 'cliNotFound' }), 'CLI not found', null, ['install', 'executablePath', 'diagnostics']],
-    ['codex', notice({ status: 'notConfigured', issue: 'cliNotFound' }), 'CLI not found', null, ['install', 'executablePath', 'diagnostics']],
-    ['claude', notice({ status: 'notConfigured', issue: 'cliSettingNotRunnable' }), 'CLI unavailable', null, ['executablePath', 'diagnostics']],
-    ['codex', notice({ status: 'notConfigured', issue: 'cliScriptShim' }), 'CLI unavailable', null, ['executablePath', 'diagnostics']],
-    ['codex', notice({ status: 'notConfigured', issue: 'cliStart' }), 'CLI unavailable', null, ['diagnostics']],
-    ['claude', notice({ status: 'notConfigured', issue: 'noWorkDirectory' }), 'CLI unavailable', null, ['diagnostics']],
+    ['claude', notice({ status: 'notConfigured', issue: 'cliNotFound' }), 'CLI not found', null, ['install', 'executablePath', 'refresh', 'diagnostics']],
+    ['codex', notice({ status: 'notConfigured', issue: 'cliNotFound' }), 'CLI not found', null, ['install', 'executablePath', 'refresh', 'diagnostics']],
+    ['claude', notice({ status: 'notConfigured', issue: 'cliSettingNotRunnable' }), 'CLI unavailable', null, ['executablePath', 'refresh', 'diagnostics']],
+    ['codex', notice({ status: 'notConfigured', issue: 'cliScriptShim' }), 'CLI unavailable', null, ['executablePath', 'refresh', 'diagnostics']],
+    ['codex', notice({ status: 'notConfigured', issue: 'cliStart' }), 'CLI unavailable', null, ['refresh', 'diagnostics']],
+    ['claude', notice({ status: 'notConfigured', issue: 'noWorkDirectory' }), 'CLI unavailable', null, ['refresh', 'diagnostics']],
     ['claude', notice({ status: 'unauthenticated' }), 'Not signed in', 'claude', ['refresh', 'diagnostics']],
     ['codex', notice({ status: 'unauthenticated' }), 'Not signed in', 'codex login', ['refresh', 'diagnostics']],
     ['claude', notice({ status: 'unsupported' }), 'No usage limits', null, ['refresh', 'diagnostics']],
@@ -222,17 +222,36 @@ describe('buildPanelModel', () => {
   it('shows no card and a button to the settings when both providers are turned off', () => {
     const model = buildPanelModel(view({}, {}, { claude: false, codex: false }), tJa, 'ja');
     expect(model.cards).toEqual([]);
-    expect(model.welcome).toMatchObject({ kind: 'noneEnabled', settingsLabel: '設定を開く' });
+    expect(model.welcome).toMatchObject({ kind: 'noneEnabled', button: { action: 'openSettings', label: '設定を開く' } });
   });
 
   it('shows the setup welcome above the cards while no CLI of a provider that is on can be used', () => {
     const missing: ProviderState = { status: 'notConfigured', snapshot: null, lastAttemptAtMs: NOW, issue: 'cliNotFound' };
-    expect(buildWelcome(view({ claude: missing, codex: missing }), t)).toMatchObject({ kind: 'setup', settingsLabel: null });
+    expect(buildWelcome(view({ claude: missing, codex: missing }), t)).toMatchObject({ kind: 'setup', button: null });
     expect(buildWelcome(view({ claude: missing }, {}, { codex: false }), t)?.kind).toBe('setup');
     expect(buildWelcome(view({ claude: missing, codex: okState([FIVE_HOUR]) }), t)).toBeNull();
     expect(buildWelcome(view({ claude: missing }), t)).toBeNull();
     const model = buildPanelModel(view({ claude: missing, codex: missing }), t, 'en');
     expect(model.cards).toHaveLength(2);
+  });
+
+  it('offers a refresh while nothing has been read in the manual mode', () => {
+    const manual = (states: Parameters<typeof view>[0], refreshing = {}, enabled = {}) => view(states, refreshing, enabled, false);
+    expect(buildWelcome(manual({}), tJa)).toMatchObject({ kind: 'notRead', button: { action: 'refreshAll', label: '更新' } });
+    expect(buildWelcome(manual({ codex: okState([FIVE_HOUR]) }, {}, { codex: false }), t)?.kind).toBe('notRead');
+    // Read once, read from the cache, tried in vain or being read now: the cards tell the rest.
+    expect(buildWelcome(manual({ codex: okState([FIVE_HOUR]) }), t)).toBeNull();
+    expect(buildWelcome(manual({ codex: okState([FIVE_HOUR], 'codex', { status: 'cached', lastAttemptAtMs: null }) }), t)).toBeNull();
+    expect(buildWelcome(manual({ claude: { ...EMPTY, lastAttemptAtMs: NOW } }), t)).toBeNull();
+    expect(buildWelcome(manual({}, { claude: true }), t)).toBeNull();
+    // The automatic mode reads by itself.
+    expect(buildWelcome(view({}), t)).toBeNull();
+  });
+
+  it('tells that the automatic refresh is stopped only in the automatic mode', () => {
+    const claude = okState([FIVE_HOUR], 'claude', { autoRefreshStopped: true });
+    expect(buildCard('claude', view({ claude }), t).notices.map(({ kind }) => kind)).toEqual(['stopped']);
+    expect(buildCard('claude', view({ claude }, {}, {}, false), t).notices).toEqual([]);
   });
 
   it('passes the stale threshold of the setting', () => {
@@ -259,6 +278,7 @@ describe('isWebviewMessage', () => {
     [{ type: 'ready' }, true],
     [{ type: 'refresh' }, false],
     [{ type: 'openSettings' }, true],
+    [{ type: 'refreshAll' }, true],
     [{ type: 'action', provider: 'codex', action: 'install' }, true],
     [{ type: 'action', provider: 'codex', action: 'refresh' }, true],
     [{ type: 'action', action: 'refresh' }, false],

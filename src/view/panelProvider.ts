@@ -12,6 +12,8 @@ export type PanelActions = {
   /** A button of a notice of the provider's card. */
   runNoticeAction: (provider: Provider, action: NoticeAction) => void;
   openSettings: () => void;
+  /** Refreshes every provider that is on. */
+  refreshAll: () => void;
   /** `aiUsagePanel.staleAfterMinutes` in milliseconds. */
   staleAfterMs: () => number;
   /** `aiUsagePanel.percentDisplay`. */
@@ -59,6 +61,9 @@ export class UsagePanelProvider implements vscode.WebviewViewProvider {
             break;
           case 'openSettings':
             this.actions.openSettings();
+            break;
+          case 'refreshAll':
+            this.actions.refreshAll();
             break;
         }
       }),

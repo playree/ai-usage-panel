@@ -4,6 +4,7 @@ import {
   nextDelayMs,
   RefreshScheduler,
   refreshIntervalMs,
+  refreshMode,
   type RefreshOutcome,
   type RefreshTrigger,
 } from '../src/services/scheduler';
@@ -24,6 +25,12 @@ describe('refreshIntervalMs', () => {
     [Number.NaN, 300_000],
   ])('is %s seconds → %s ms', (value, expected) => {
     expect(refreshIntervalMs(value)).toBe(expected);
+  });
+});
+
+describe('refreshMode', () => {
+  it.each([['auto', 'auto'], ['manual', 'manual'], [undefined, 'manual'], ['AUTO', 'manual'], [true, 'manual']])('is %s → %s', (value, expected) => {
+    expect(refreshMode(value)).toBe(expected);
   });
 });
 
@@ -347,5 +354,118 @@ describe('RefreshScheduler', () => {
     await resumed;
     expect(triggers).toEqual(['manual', 'auto']);
     s.dispose();
+  });
+
+  describe('with the automatic refresh off', () => {
+    /** A scheduler whose runs end when the test says so. */
+    function controlled(automatic: boolean) {
+      let finish: (outcome: RefreshOutcome) => void = () => undefined;
+      const triggers: RefreshTrigger[] = [];
+      const run = (trigger: RefreshTrigger): Promise<RefreshOutcome> => {
+        triggers.push(trigger);
+        return new Promise((resolve) => (finish = resolve));
+      };
+      const s = new RefreshScheduler(run, 5 * MINUTE, undefined, automatic);
+      return { triggers, scheduler: s, finish: (outcome: RefreshOutcome) => finish(outcome) };
+    }
+
+    it('runs only manual refreshes and keeps no timer, even after a failure', async () => {
+      const triggers: RefreshTrigger[] = [];
+      const outcomes: RefreshOutcome[] = ['success', 'failure', 'halt'];
+      const s = new RefreshScheduler(async (trigger) => {
+        triggers.push(trigger);
+        return outcomes.shift() ?? 'success';
+      }, 5 * MINUTE, undefined, false);
+      await s.refresh();
+      await s.refreshAgain();
+      s.setIntervalMs(MINUTE);
+      expect(triggers).toEqual([]);
+      for (let i = 0; i < 3; i++) {
+        await s.refresh('manual');
+        expect(vi.getTimerCount()).toBe(0);
+      }
+      await vi.advanceTimersByTimeAsync(60 * MINUTE);
+      expect(triggers).toEqual(['manual', 'manual', 'manual']);
+      s.dispose();
+    });
+
+    it('does not read when it is resumed', async () => {
+      const { triggers, scheduler: s } = controlled(false);
+      s.pause();
+      await s.resume();
+      expect(triggers).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+      s.dispose();
+    });
+
+    it('runs an interrupted manual refresh again', async () => {
+      const { triggers, scheduler: s, finish } = controlled(false);
+      const running = s.refresh('manual');
+      const again = s.refreshAgain();
+      finish('interrupted');
+      await running;
+      await vi.waitFor(() => expect(triggers).toEqual(['manual', 'manual']));
+      finish('success');
+      await again;
+      await s.refreshAgain();
+      expect(triggers).toHaveLength(2);
+      s.dispose();
+    });
+
+    it('refreshes at once and at the interval when turned on, without the earlier backoff', async () => {
+      const { triggers, scheduler: s, finish } = controlled(false);
+      const failing = s.refresh('manual');
+      finish('failure');
+      await failing;
+      const turnedOn = s.setAutomatic(true);
+      expect(s.consecutiveFailures).toBe(0);
+      finish('success');
+      await turnedOn;
+      await s.setAutomatic(true);
+      expect(triggers).toEqual(['manual', 'auto']);
+      await vi.advanceTimersByTimeAsync(5 * MINUTE);
+      expect(triggers).toEqual(['manual', 'auto', 'auto']);
+      s.dispose();
+    });
+
+    it('joins the manual refresh that is running when turned on', async () => {
+      const { triggers, scheduler: s, finish } = controlled(false);
+      void s.refresh('manual');
+      const turnedOn = s.setAutomatic(true);
+      finish('success');
+      await turnedOn;
+      expect(triggers).toEqual(['manual']);
+      expect(vi.getTimerCount()).toBe(1);
+      s.dispose();
+    });
+
+    it('drops the timer when turned off, also after the refresh that is running', async () => {
+      const { triggers, scheduler: s, finish } = controlled(true);
+      const first = s.refresh();
+      finish('success');
+      await first;
+      expect(vi.getTimerCount()).toBe(1);
+      await s.setAutomatic(false);
+      expect(vi.getTimerCount()).toBe(0);
+
+      void s.setAutomatic(true);
+      await s.setAutomatic(false);
+      finish('failure');
+      await vi.advanceTimersByTimeAsync(60 * MINUTE);
+      expect(triggers).toEqual(['auto', 'auto']);
+      s.dispose();
+    });
+
+    it('stays paused when turned on, and reads when resumed', async () => {
+      const { triggers, scheduler: s, finish } = controlled(false);
+      s.pause();
+      await s.setAutomatic(true);
+      expect(triggers).toEqual([]);
+      const resumed = s.resume();
+      await vi.waitFor(() => expect(triggers).toEqual(['auto']));
+      finish('success');
+      await resumed;
+      s.dispose();
+    });
   });
 });

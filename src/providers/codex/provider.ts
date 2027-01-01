@@ -20,9 +20,10 @@ import { prepareWorkDirectory, type WorkDirectory } from '../workDirectory';
 
 /*
  * Reads the Codex rate limits from `codex app-server`, the local JSON-RPC server of the Codex CLI, started as a child
- * process with the sign-in the CLI already has. The process is kept between refreshes (so that it can send
- * `account/rateLimits/updated`) and stopped when it fails, when the sign-in cannot read limits (so that a new sign-in is
- * picked up by the next start) and when the extension stops.
+ * process with the sign-in the CLI already has. While the usage is refreshed automatically, the process is kept between
+ * refreshes (so that it can send `account/rateLimits/updated`); otherwise it is stopped after each read. It is also
+ * stopped when it fails, when the sign-in cannot read limits (so that a new sign-in is picked up by the next start) and
+ * when the extension stops.
  *
  * Only initialize, initialized, account/read and account/rateLimits/read are sent: no thread or turn is started, so
  * reading the limits does not use them. Responses, notifications and stderr hold account identifiers and paths: they
@@ -47,6 +48,8 @@ export type CodexProviderOptions = {
   findExecutable: () => Promise<ExecutableResult>;
   cache: UsageCacheLike;
   log: Logger;
+  /** Whether the process is kept after a read, to be told of changes. True by default. */
+  keepRunning?: () => boolean;
   spawn?: SpawnAppServer;
   now?: () => number;
   requestTimeoutMs?: number;
@@ -88,6 +91,8 @@ export class CodexProvider extends ProviderBase {
   private readonly stderr = { lines: 0, errors: 0, warnings: 0, tail: '' };
   /** Increased by restart(), so that a refresh that started before it does not keep or report the old process. */
   private generation = 0;
+  /** The number of reads that are running. */
+  private reading = 0;
   private readonly spawn: SpawnAppServer;
   private readonly now: () => number;
   private readonly requestTimeoutMs: number;
@@ -121,6 +126,7 @@ export class CodexProvider extends ProviderBase {
     if (this.disposed) return null;
     const attemptAtMs = this.now();
     const generation = this.generation;
+    this.reading++;
     try {
       const session = await this.ensureSession(generation);
       if (generation !== this.generation || this.disposed) throw new RestartedError();
@@ -149,8 +155,19 @@ export class CodexProvider extends ProviderBase {
     } catch (error) {
       return this.fail(error, attemptAtMs, generation);
     } finally {
+      this.reading--;
       this.logStderr();
+      this.stopUnlessKept();
     }
+  }
+
+  /**
+   * Stops the process when it is not to be kept and no read is using it: after a read, and when the caller calls it
+   * because `keepRunning` has changed. The next read waits for its end and starts a new one.
+   */
+  stopUnlessKept(): void {
+    if (this.reading > 0 || this.options.keepRunning?.() !== false) return;
+    void this.stopSession();
   }
 
   /**

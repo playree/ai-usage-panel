@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { escapeMarkdown, nextTextChangeMs, statusBarText, statusBarTooltip, windowLine } from '../src/view/statusBar';
+import { escapeMarkdown, nextTextChangeMs, refreshingIcon, refreshLink, statusBarText, statusBarTooltip, windowLine } from '../src/view/statusBar';
 import { EMPTY, FIVE_HOUR, HOUR, ja, MINUTE, NOW, okState, recordingTranslate, usageWindow, view, WEEKLY } from './helpers/views';
 
 const messages = new Set<string>();
@@ -90,12 +90,35 @@ describe('statusBarTooltip', () => {
     const tooltip = statusBarTooltip(view({ claude }), NOW, tJa, formatDateTime);
     expect(tooltip).toContain('**CLI を利用できません**');
     expect(tooltip).toContain('**自動更新を停止中**');
+    expect(statusBarTooltip(view({ claude }, {}, {}, false), NOW, tJa, formatDateTime)).not.toContain('自動更新を停止中');
   });
 
   it('marks stale values', () => {
     const codex = okState([FIVE_HOUR, WEEKLY], 'codex', { status: 'cached' });
     codex.snapshot = { ...codex.snapshot!, observedAtMs: NOW - 2 * HOUR };
     expect(statusBarTooltip(view({ codex }), NOW, tJa, formatDateTime, undefined, ['codex'])).toContain('最終取得：2時間前 · 古い値');
+  });
+});
+
+describe('refreshLink', () => {
+  it('runs the refresh command, unless a refresh is running', () => {
+    expect(refreshLink(view({}), tJa, 'aiUsagePanel.refresh')).toBe('[$(refresh) 更新](command:aiUsagePanel.refresh)');
+    expect(refreshLink(view({}, { codex: true }), t, 'aiUsagePanel.refresh')).toBe('$(sync~spin) Refreshing…');
+    expect(refreshLink(view({}, { codex: true }), t, 'aiUsagePanel.refresh', ['claude'])).toContain('(command:aiUsagePanel.refresh)');
+  });
+
+  it('leaves no other link in the tooltip, whatever the CLI names a limit', () => {
+    const codex = okState([usageWindow({ bucket: { id: 'x', name: '[a](command:workbench.action.quit)' } })]);
+    expect(statusBarTooltip(view({ codex }), NOW, t, formatDateTime)).not.toMatch(/(?<!\\)\]\(/);
+  });
+});
+
+describe('refreshingIcon', () => {
+  it('is shown while a refresh runs in the manual mode only', () => {
+    expect(refreshingIcon(view({}, { claude: true }, {}, false))).toBe('$(sync~spin) ');
+    expect(refreshingIcon(view({}, {}, {}, false))).toBe('');
+    expect(refreshingIcon(view({}, { claude: true }, {}, false), ['codex'])).toBe('');
+    expect(refreshingIcon(view({}, { claude: true }))).toBe('');
   });
 });
 

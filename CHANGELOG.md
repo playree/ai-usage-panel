@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The usage is now read only when you refresh it.** Until now it was read at startup and every 5 minutes. After updating, no CLI is started until you refresh, and the values read last are shown. To go back to automatic refreshes, set the new setting `aiUsagePanel.refreshMode` to `auto` (the default is `manual`). It applies to every service.
+- The tooltip of the status bar has a link to refresh. In the manual mode, the status bar shows a spinning icon while a refresh runs.
+- In the manual mode, `codex app-server` is stopped after each read instead of being kept running. The panel offers a refresh while nothing has been read yet.
+- A card whose CLI cannot be used also has a refresh button, to try again after changing a setting.
 - Windows: a refresh of Claude no longer fails with `EPERM` when another window finishes reading at that moment, and when another window is still reading after the whole wait, the error says so.
 - When a CLI is not found on PATH, the message also tells you to quit VS Code completely and start it again if you have just installed the CLI: a running VS Code does not see the updated PATH.
 

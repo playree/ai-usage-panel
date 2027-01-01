@@ -3,7 +3,19 @@
  * time (exponential backoff, up to 30 minutes); a success goes back to the interval. A refresh that must not be repeated
  * on its own halts the scheduler: the timer then keeps asking at the interval, and the run must not read while its stop
  * stays (it can end elsewhere, for example by a manual refresh in another window). Timers are injected for tests.
+ *
+ * With the automatic refresh off (`aiUsagePanel.refreshMode` is `manual`), only a manual refresh runs: nothing runs at
+ * start, after a setting changed or after a failure, and no timer is kept.
  */
+
+/** `aiUsagePanel.refreshMode`: whether the usage is read at start and at the interval, or only on demand. */
+export type RefreshMode = 'manual' | 'auto';
+export const DEFAULT_REFRESH_MODE: RefreshMode = 'manual';
+
+/** `aiUsagePanel.refreshMode`: `auto` only when set so, so that a wrong value never starts a CLI by itself. */
+export function refreshMode(value: unknown): RefreshMode {
+  return value === 'auto' ? 'auto' : DEFAULT_REFRESH_MODE;
+}
 
 const SECOND_MS = 1000;
 export const DEFAULT_REFRESH_INTERVAL_SECONDS = 300;
@@ -61,6 +73,8 @@ export class RefreshScheduler {
     private readonly run: (trigger: RefreshTrigger) => Promise<RefreshOutcome>,
     private intervalMs: number,
     private readonly timers: SchedulerTimers = defaultTimers,
+    /** Whether automatic refreshes run (see setAutomatic). */
+    private automatic = true,
   ) {}
 
   get consecutiveFailures(): number {
@@ -78,7 +92,8 @@ export class RefreshScheduler {
 
   /**
    * Refreshes now, unless a refresh is already running: then it resolves when that one ends (a manual refresh runs
-   * after it if that one was halted or interrupted). The next refresh is scheduled from the end of this one.
+   * after it if that one was halted or interrupted). The next refresh is scheduled from the end of this one. With the
+   * automatic refresh off, an automatic refresh does nothing unless a manual one is still pending.
    */
   refresh(trigger: RefreshTrigger = 'auto'): Promise<void> {
     if (this.disposed || this.paused) return Promise.resolve();
@@ -86,6 +101,7 @@ export class RefreshScheduler {
     if (this.running !== null) {
       return trigger === 'auto' ? this.running : this.running.then(() => this.refreshIfManualPending());
     }
+    if (!this.automatic && !this.manualPending) return Promise.resolve();
     this.clearTimer();
     const runTrigger: RefreshTrigger = this.manualPending ? 'manual' : 'auto';
     this.manualPending = false;
@@ -116,6 +132,22 @@ export class RefreshScheduler {
   }
 
   /**
+   * Turns the automatic refresh on or off. Turned on, it refreshes at once (or joins the refresh that is running) and
+   * goes on at the interval, without the backoff of earlier failures. Turned off, a refresh that is running ends
+   * without scheduling another one.
+   */
+  setAutomatic(automatic: boolean): Promise<void> {
+    if (this.disposed || automatic === this.automatic) return Promise.resolve();
+    this.automatic = automatic;
+    if (!automatic) {
+      this.clearTimer();
+      return Promise.resolve();
+    }
+    this.failures = 0;
+    return this.refresh();
+  }
+
+  /**
    * Stops refreshing until resume() (the provider was turned off). A refresh that is running ends without scheduling
    * another one; a manual refresh that was waiting, or that is running and gets interrupted, is dropped: resume()
    * refreshes as an automatic refresh.
@@ -130,7 +162,8 @@ export class RefreshScheduler {
 
   /**
    * Starts refreshing again after pause(): once the refresh that is running (if any) has ended, it refreshes at once
-   * and goes on at the interval. The backoff of earlier failures is forgotten.
+   * and goes on at the interval (with the automatic refresh off, it waits for a manual refresh instead). The backoff of
+   * earlier failures is forgotten.
    */
   resume(): Promise<void> {
     if (this.disposed || !this.paused) return Promise.resolve();
@@ -168,6 +201,7 @@ export class RefreshScheduler {
 
   private schedule(delayMs: number): void {
     this.clearTimer();
+    if (!this.automatic) return;
     this.timer = this.timers.setTimeout(() => {
       this.timer = undefined;
       void this.refresh();
