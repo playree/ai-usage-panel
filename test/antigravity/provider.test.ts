@@ -13,6 +13,7 @@ import {
 import type { ExecutableResult } from '../../src/providers/executable';
 import type { CliChild, SpawnCli } from '../../src/providers/process';
 import { UsageRunGuard } from '../../src/providers/runGuard';
+import { UsageCache } from '../../src/services/cache';
 import { RefreshScheduler } from '../../src/services/scheduler';
 
 const FAKE_AGY = join(import.meta.dirname, 'fake-agy.mjs');
@@ -157,6 +158,77 @@ describe('AntigravityProvider', () => {
     expectNoSecrets(h);
   });
 
+  it('replaces cached limits with a confirmed sign-out across windows until the next successful read', async () => {
+    const cache = new UsageCache(join(root, 'state'), { now: () => now });
+    const first = createHarness({ cache });
+    const other = createHarness({ cache });
+    await first.provider.refresh();
+    await other.provider.loadCached();
+    expect(other.provider.currentState.snapshot?.windows).toHaveLength(4);
+
+    now += 1000;
+    first.set('signedOut');
+    await first.provider.refresh();
+    expect(await cache.read('antigravity')).toMatchObject({ signedOut: true, windows: [] });
+    expect(await other.provider.refreshOutcome('auto')).toEqual({ ageMs: 0, succeeded: true });
+    expect(other.runs).toEqual([]);
+    expect(other.provider.currentState).toMatchObject({ status: 'unauthenticated', snapshot: null });
+    const fresh = createHarness({ cache });
+    await fresh.provider.loadCached();
+    expect(fresh.provider.currentState).toMatchObject({ status: 'unauthenticated', snapshot: null });
+
+    now += 1000;
+    await other.provider.refresh('manual');
+    await fresh.provider.loadCached();
+    expect(fresh.provider.currentState.status).toBe('cached');
+    expect(fresh.provider.currentState.snapshot?.windows).toHaveLength(4);
+  });
+
+  it('does not retain limits from before a sign-out when a later refresh fails', async () => {
+    const first = createHarness();
+    const other = createHarness({ mode: 'offline' });
+    await first.provider.refresh();
+    await other.provider.loadCached();
+    now += 1000;
+    first.set('signedOut');
+    await first.provider.refresh();
+    now += 1000;
+    await other.provider.refresh();
+    expect(other.provider.currentState).toMatchObject({ status: 'error', snapshot: null });
+  });
+
+  it('drops invalidated limits even if the sign-out is loaded after a more recent error', async () => {
+    const first = createHarness();
+    let readable = true;
+    const other = createHarness({ mode: 'offline', cache: {
+      read: async () => readable ? cached : null,
+      write: async () => undefined,
+    } });
+    await first.provider.refresh();
+    await other.provider.loadCached();
+    now += 1000;
+    first.set('signedOut');
+    await first.provider.refresh();
+    now += 1000;
+    readable = false;
+    await other.provider.refresh();
+    expect(other.provider.currentState.snapshot?.windows).toHaveLength(4);
+    readable = true;
+    await other.provider.loadCached();
+    expect(other.provider.currentState).toMatchObject({ status: 'error', snapshot: null });
+  });
+
+  it('clears a cached sign-out even when the next verified report has no limits', async () => {
+    const h = createHarness({ mode: 'signedOut' });
+    await h.provider.refresh();
+    now += 1000;
+    h.set('empty');
+    await h.provider.refresh();
+    const other = createHarness();
+    await other.provider.loadCached();
+    expect(other.provider.currentState).toMatchObject({ status: 'cached', snapshot: { windows: [] } });
+  });
+
   it.each([
     ['failedStatus', 'antigravityReadFailed'],
     ['exitCode', 'antigravityReadFailed'],
@@ -256,14 +328,28 @@ describe('AntigravityProvider', () => {
       expect(await h.guard.isPending()).toBe(true);
     });
 
-    it('stays stopped in this window when the mark cannot be saved', async () => {
-      const h = createHarness({ mode: 'consumed', guard: { markPending: async () => { throw new Error('write failed'); } } });
+    it('does not start usage if the shared stop cannot be saved', async () => {
+      const h = createHarness({ guard: { markPending: async () => { throw new Error('write failed'); } } });
+      expect(await h.provider.refreshOutcome('auto')).toBe('failure');
+      expect(h.runs).toEqual([VERSION]);
+      expect(await h.guard.lastRunAtMs()).toBeNull();
+    });
+
+    it('keeps the pre-existing mark across windows without a second write after consumption', async () => {
+      let writes = 0;
+      const guard = new UsageRunGuard(join(root, 'state'), 'antigravity');
+      const h = createHarness({ mode: 'consumed', guard: { markPending: async () => {
+        if (++writes > 1) throw new Error('write failed');
+        await guard.markPending();
+      } } });
       expect(await h.provider.refreshOutcome('auto')).toBe('halt');
+      expect(writes).toBe(1);
       now += MIN_AUTO_INTERVAL_MS;
-      expect(await h.provider.refreshOutcome('auto')).toBe('halt');
-      expect(h.runs).toEqual([VERSION, USAGE]);
-      h.set('ok');
-      expect(await h.provider.refreshOutcome('manual')).toBe('success');
+      const other = createHarness();
+      expect(await other.provider.refreshOutcome('auto')).toBe('halt');
+      expect(other.runs).toEqual([]);
+      expect(await other.provider.refreshOutcome('manual')).toBe('success');
+      expect(await guard.isPending()).toBe(false);
     });
 
     it('shows the values of another window once that window has resumed the refresh', async () => {
@@ -340,6 +426,7 @@ describe('AntigravityProvider', () => {
       const h = createHarness({ guard: { recordRun: async () => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }); } } });
       expect(await h.provider.refreshOutcome('auto')).toBe('failure');
       expect(h.runs).toEqual([VERSION]);
+      expect(await h.guard.isPending()).toBe(false);
     });
   });
 
@@ -348,6 +435,7 @@ describe('AntigravityProvider', () => {
       const h = createHarness({ mode: 'slow' });
       const outcome = h.provider.refreshOutcome('auto');
       await waitFor(() => h.runs.length === 2);
+      expect(await h.guard.isPending()).toBe(true);
       await h.provider.restart();
       expect(await outcome).toBe('success');
       expect(h.provider.currentState.status).toBe('ok');

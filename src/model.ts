@@ -43,6 +43,8 @@ export type UsageWindow = {
 
 export type UsageSnapshot = {
   schemaVersion: 1;
+  /** An empty Antigravity cache entry replacing the previous limits after sign-out. */
+  signedOut?: true;
   provider: Provider;
   windows: UsageWindow[];
   /** When this extension read the values. */

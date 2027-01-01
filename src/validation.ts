@@ -141,6 +141,7 @@ export function parseUsageSnapshot(value: unknown): UsageSnapshot | null {
   return {
     schemaVersion: 1,
     provider,
+    ...(provider === 'antigravity' && value.signedOut === true && value.windows.length === 0 ? { signedOut: true } : {}),
     windows: value.windows.map(parseUsageWindow).filter((window) => window !== null),
     observedAtMs,
     sourceUpdatedAtMs: toEpochMs(value.sourceUpdatedAtMs),

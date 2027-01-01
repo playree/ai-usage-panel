@@ -81,8 +81,6 @@ export class AntigravityProvider extends ProviderBase {
   private generation = 0;
   /** Increased when the provider is turned off, so that the current refresh cannot start another process. */
   private launchGeneration = 0;
-  /** The automatic refresh must stop, but the mark could not be saved. */
-  private unsavedStop = false;
   private readonly now: () => number;
   private readonly usageTimeoutMs: number;
   private readonly checkTimeoutMs: number;
@@ -104,8 +102,8 @@ export class AntigravityProvider extends ProviderBase {
       // Reading the usage in the background must not update the CLI.
       env: { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
     });
-    // Under the lock, `--version` and `usage` each run until their timeout, then SIGTERM, SIGKILL and giving up.
-    this.lockWaitMs = options.lockWaitMs ?? this.checkTimeoutMs + this.usageTimeoutMs + 4 * killTimeoutMs + LOCK_WAIT_MARGIN_MS;
+    // Under the lock, `--version`, `usage` and the optional login check each run until their timeout, then SIGTERM, SIGKILL and giving up.
+    this.lockWaitMs = options.lockWaitMs ?? 2 * this.checkTimeoutMs + this.usageTimeoutMs + 6 * killTimeoutMs + LOCK_WAIT_MARGIN_MS;
   }
 
   /** Reads the limits now. Never throws. */
@@ -186,13 +184,16 @@ export class AntigravityProvider extends ProviderBase {
     let workDirectory: WorkDirectory | undefined;
     try {
       const read = await guard.withLock(async () => {
-        stopped = this.unsavedStop || (await guard.isPending());
+        stopped = await guard.isPending();
         if (cannotLaunch()) throw new InterruptedError();
         if (trigger === 'auto') {
           if (stopped) return 'stopped';
           const lastRunAtMs = await guard.lastRunAtMs();
           if (lastRunAtMs !== null && Math.abs(this.now() - lastRunAtMs) < MIN_AUTO_INTERVAL_MS) return { lastRunAtMs };
         }
+        // A failed read retains the displayed limits. First apply any sign-out since they were read.
+        if (this.currentState.snapshot !== null) await this.loadCached();
+        if (cannotLaunch()) throw new InterruptedError();
         onReading?.();
         const executable = this.requireExecutable(await this.options.findExecutable());
         if (cannotLaunch()) throw new InterruptedError();
@@ -206,8 +207,21 @@ export class AntigravityProvider extends ProviderBase {
         if (cannotLaunch()) throw new InterruptedError();
         // From here on, a restart lets the run go on: a run that has been recorded keeps the next automatic one waiting.
         usageStarted = true;
-        await guard.recordRun(this.now());
-        if (cannotLaunch()) throw new InterruptedError();
+        // Fail closed across windows even if the host exits or storage fails after the CLI starts.
+        const wasStopped = stopped;
+        if (!wasStopped) await guard.markPending();
+        stopped = true;
+        try {
+          if (cannotLaunch()) throw new InterruptedError();
+          await guard.recordRun(this.now());
+          if (cannotLaunch()) throw new InterruptedError();
+        } catch (error) {
+          if (!wasStopped) {
+            await guard.clearPending();
+            stopped = false;
+          }
+          throw error;
+        }
         const usage = await this.processes.run(executable.path, [...USAGE_ARGS], directory.path, this.usageTimeoutMs, {
           stopOnRestart: false,
         });
@@ -221,31 +235,39 @@ export class AntigravityProvider extends ProviderBase {
               : output.kind === 'none' && finished && usage.code === 0
                 ? 'no output'
                 : null;
-        if (unverified !== null) {
-          stopped = true;
-          this.unsavedStop = true;
-          await guard.markPending();
-          this.unsavedStop = false;
-        } else if (output.kind === 'verified' && finished && stopped) {
+        // No output on a failed run is normal offline. It cannot lift an earlier stop.
+        if (unverified === null && (!wasStopped || (output.kind === 'verified' && finished))) {
           await guard.clearPending();
-          this.unsavedStop = false;
           stopped = false;
         }
-        // Saved before another window gets the lock, so that it finds the values. An empty report leaves the prior ones.
+        // Finish the sign-in check under the same lock so a later successful read cannot be overwritten.
+        let signedOut = false;
+        if (output.kind === 'none' && finished && usage.code !== 0 && !cannotLaunch()) {
+          const login = await this.processes.run(executable.path, ['login', '--status'], directory.path, this.checkTimeoutMs, {
+            stopOnRestart: false,
+            keepStderr: true,
+          });
+          signedOut = isNotSignedIn(login.stderr, login.code);
+        }
+        // A valid empty report preserves old limits but supersedes a sign-out.
         const readable = output.kind === 'verified' && output.succeeded && finished && usage.code === 0;
         const windows = readable ? parseUsageData(output.data) : null;
         const snapshot = windows === null ? null : toSnapshot(windows, this.now());
-        if (snapshot !== null && snapshot.windows.length > 0) {
+        const cached: UsageSnapshot | null = signedOut ? { ...toSnapshot([], this.now()), signedOut: true } : snapshot;
+        if (cached !== null) {
           try {
-            await this.options.cache.write(snapshot);
+            if (signedOut || cached.windows.length > 0 || (await this.options.cache.read('antigravity'))?.signedOut) {
+              await this.options.cache.write(cached);
+            }
           } catch {
             this.options.log.warn('Antigravity: could not save the cache');
           }
         }
-        return { usage, output, readable, snapshot, finished, unverified, executable, directory };
+        return { usage, output, readable, snapshot, finished, unverified, signedOutAtMs: cached?.signedOut ? cached.observedAtMs : null };
       }, { maxWaitMs: this.lockWaitMs, waitForEachHolder: true, cancelled: cannotLaunch });
       if (this.disposed) return null;
       if (read === 'stopped') {
+        await this.loadCached();
         this.warnOnce('Antigravity: the automatic refresh is stopped until you refresh manually');
         return settle(this.currentState);
       }
@@ -253,10 +275,11 @@ export class AntigravityProvider extends ProviderBase {
         // The last run may be one of another window: show what it read.
         if (this.currentState.autoRefreshStopped === true) settle(this.currentState);
         await this.loadCached();
-        const observedAtMs = this.currentState.snapshot?.observedAtMs ?? 0;
+        const { status, lastAttemptAtMs, snapshot } = this.currentState;
+        const observedAtMs = (status === 'unauthenticated' ? lastAttemptAtMs : snapshot?.observedAtMs) ?? 0;
         return { ageMs: this.now() - read.lastRunAtMs, succeeded: observedAtMs >= read.lastRunAtMs };
       }
-      const { usage, output, readable, snapshot, finished, unverified, executable, directory } = read;
+      const { usage, output, readable, snapshot, finished, unverified, signedOutAtMs } = read;
       checkSpawned('antigravity', usage);
       const exit = usage.timedOut ? 'timed out' : usage.overflowed ? 'too much output' : (usage.signal ?? `code ${usage.code}`);
       if (usage.stderrLines > 0) {
@@ -271,17 +294,8 @@ export class AntigravityProvider extends ProviderBase {
       }
       if (usage.timedOut) return failed('agy usage timed out', 'antigravityTimeout');
       if (output.kind !== 'verified') {
-        if (finished) {
-          if (cannotLaunch()) return null;
-          const login = await this.processes.run(executable.path, ['login', '--status'], directory.path, this.checkTimeoutMs, {
-            stopOnRestart: false,
-            keepStderr: true,
-          });
-          if (this.disposed) return null;
-          if (isNotSignedIn(login.stderr, login.code)) {
-            return settle({ status: 'unauthenticated', snapshot: null, lastAttemptAtMs: attemptAtMs });
-          }
-        }
+        if (signedOutAtMs !== null) return settle({ status: 'unauthenticated', snapshot: null, lastAttemptAtMs: signedOutAtMs });
+        if (finished && cannotLaunch()) return null;
         return failed(`agy usage printed no usage (${exit})`, 'antigravityReadFailed');
       }
       if (!readable) return failed(`agy usage reported an error (${exit})`, 'antigravityReadFailed');

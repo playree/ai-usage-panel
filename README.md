@@ -115,7 +115,7 @@ What it shows:
 - It does not read your tokens. The CLIs use their own sign-in.
 - The Codex lookup reads the account and usage limits without requesting inference. The Claude lookup runs `/usage` and checks after each run that the CLI handled it locally. The Antigravity lookup runs `agy usage` and checks after each run that it used no turn and no token. Both are described above.
 - It uses no unofficial APIs or browser cookies.
-- Of the output of the CLIs, it stores only the usage values: how much of each limit is used, when it resets and when it was read. They are saved in the cache folder (see [Uninstalling](#uninstalling)).
+- The extension saves how much of each limit is used, when it resets and when it was read. When Antigravity confirms you are signed out, the extension replaces the previous limits with just the signed-out status and the time it was checked. This data is saved in the cache folder (see [Uninstalling](#uninstalling)).
 - It stores and logs no prompts, conversations, working directories, account identifiers or tokens.
 
 ## Settings

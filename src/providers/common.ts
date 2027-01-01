@@ -128,8 +128,18 @@ export abstract class ProviderBase {
     const snapshot = await this.shared.cache.read(this.provider);
     if (snapshot === null || this.disposed) return;
     const { snapshot: shown, lastAttemptAtMs, autoRefreshStopped } = this.state;
-    if (snapshot.observedAtMs <= Math.max(shown?.observedAtMs ?? 0, lastAttemptAtMs ?? 0)) return;
-    this.setState({ status: 'cached', snapshot, lastAttemptAtMs, ...(autoRefreshStopped === true ? { autoRefreshStopped } : {}) });
+    if (snapshot.observedAtMs <= (shown?.observedAtMs ?? 0)) return;
+    if (snapshot.observedAtMs <= (lastAttemptAtMs ?? 0)) {
+      // Keep the newer failure, but it cannot validate limits from before a confirmed sign-out.
+      if (snapshot.signedOut && shown !== null) this.setState({ ...this.state, snapshot: null });
+      return;
+    }
+    const stop = autoRefreshStopped === true ? { autoRefreshStopped } : {};
+    if (snapshot.signedOut) {
+      this.setState({ status: 'unauthenticated', snapshot: null, lastAttemptAtMs: snapshot.observedAtMs, ...stop });
+    } else {
+      this.setState({ status: 'cached', snapshot, lastAttemptAtMs, ...stop });
+    }
   }
 
   /** Marks the provider as stopped and drops the listeners. */
