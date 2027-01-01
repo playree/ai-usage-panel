@@ -19,6 +19,9 @@ import { displayWindows, mainWindow, providerNotices, windowLabel } from './view
  * weekly limit used, or left as `aiUsagePanel.percentDisplay` says). It does not depend on the VS Code API.
  */
 
+/** The names in the text of the status bar, where there is little room. The tooltip and the panel have the full names. */
+const STATUS_BAR_TITLES: Readonly<Record<Provider, string>> = { ...PROVIDER_TITLES, antigravity: 'Agy' };
+
 /** Shown for a value that is unknown, or whose window was reset and not read again. */
 export const UNKNOWN_TEXT = '—';
 /** Put before a value older than the stale threshold. */
@@ -46,7 +49,7 @@ export function providerStatusText(
   const stale = isStateStale(state, nowMs, staleAfterMs);
   const fiveHour = percentText(mainWindow(state, 'fiveHour'), nowMs, stale, display);
   const weekly = percentText(mainWindow(state, 'weekly'), nowMs, stale, display);
-  return `${PROVIDER_TITLES[provider]}:[ ${fiveHour} / ${weekly} ]`;
+  return `${STATUS_BAR_TITLES[provider]}:[ ${fiveHour} / ${weekly} ]`;
 }
 
 /** The providers that are turned on, in the order shown. */
@@ -170,13 +173,25 @@ const BUTTON_STYLE =
   'color:var(--vscode-button-foreground);background-color:var(--vscode-button-background);border-radius:4px;';
 
 /**
+ * Puts the text at the right end of the tooltip, in a line as high as a button. The height of the background of a
+ * `<span>` comes from its font, so the line has the font of a heading, and `<sup><sub>` brings the text back to about the
+ * normal size, in the middle of that height. The table keeps the line away from the rule above it.
+ */
+function actionLine(text: string, wrap: (content: string) => string = (content) => content): string {
+  return `<table width="100%"><tr><td align="right">\n\n## ${wrap(`<sup><sub>${text}</sub></sup>`)}\n\n</td></tr></table>`;
+}
+
+/**
  * The last line of the tooltip: a link that looks like a button and runs the refresh command, or that a refresh is
- * running. The tooltip must trust that command, and only that one.
+ * running. The tooltip must support HTML and trust that command, and only that one.
  */
 export function refreshButton(view: UsageView, t: Translate, command: string, providers: readonly Provider[] = enabledProviders(view)): string {
   return isAnyRefreshing(view, providers)
-    ? `$(sync~spin) ${escapeMarkdown(t('Refreshing…'))}`
-    : `[<span style="${BUTTON_STYLE}">&nbsp;&nbsp;$(refresh) ${escapeMarkdown(t('Refresh'))}&nbsp;&nbsp;</span>](command:${command})`;
+    ? actionLine(`$(sync~spin) ${escapeMarkdown(t('Refreshing…'))}`)
+    : actionLine(
+        `$(refresh) ${escapeMarkdown(t('Refresh'))}`,
+        (content) => `[<span style="${BUTTON_STYLE}">&nbsp;&nbsp;${content}&nbsp;&nbsp;</span>](command:${command})`,
+      );
 }
 
 /** The Markdown of the tooltip: every window with its reset date and time left, when it was read, and the errors. */

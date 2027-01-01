@@ -88,7 +88,10 @@ export class StatusBarController implements vscode.Disposable {
       ].join('\n\n---\n\n'),
     );
     tooltip.supportThemeIcons = true;
-    // Names from the CLIs are escaped (see escapeMarkdown); even so, no other command can be run from the tooltip.
+    // For the place and the size of the refresh button.
+    tooltip.supportHtml = true;
+    // Names from the CLIs are escaped, HTML included (see escapeMarkdown); even so, no other command can be run from the
+    // tooltip.
     tooltip.isTrusted = { enabledCommands: [this.refreshCommand] };
     this.item.tooltip = tooltip;
     this.item.show();

@@ -47,7 +47,7 @@ describe('statusBarText', () => {
   it('shows the limits of the Gemini models for Antigravity', () => {
     const other = usageWindow({ id: 'antigravity:3p-5h', bucket: { id: '3p', name: 'Claude and GPT models' }, usedPercent: 90 });
     const antigravity = okState([other, usageWindow({ usedPercent: 12 }), usageWindow({ ...WEEKLY, usedPercent: 34 })], 'antigravity');
-    expect(statusBarText(view({ antigravity }), NOW, undefined, ['antigravity'])).toBe('Antigravity:[ 12% / 34% ]');
+    expect(statusBarText(view({ antigravity }), NOW, undefined, ['antigravity'])).toBe('Agy:[ 12% / 34% ]');
   });
 
   it('leaves out the providers not asked for', () => {
@@ -109,9 +109,11 @@ describe('statusBarTooltip', () => {
 describe('refreshButton', () => {
   it('runs the refresh command, unless a refresh is running', () => {
     expect(refreshButton(view({}), tJa, 'aiUsagePanel.refresh')).toMatch(
-      /^\[<span style="[^"]+">&nbsp;&nbsp;\$\(refresh\) 更新&nbsp;&nbsp;<\/span>\]\(command:aiUsagePanel\.refresh\)$/,
+      /\n\n## \[<span style="[^"]+">&nbsp;&nbsp;<sup><sub>\$\(refresh\) 更新<\/sub><\/sup>&nbsp;&nbsp;<\/span>\]\(command:aiUsagePanel\.refresh\)\n\n/,
     );
-    expect(refreshButton(view({}, { codex: true }), t, 'aiUsagePanel.refresh')).toBe('$(sync~spin) Refreshing…');
+    const refreshing = refreshButton(view({}, { codex: true }), t, 'aiUsagePanel.refresh');
+    expect(refreshing).toContain('$(sync~spin) Refreshing…');
+    expect(refreshing).not.toContain('command:');
     expect(refreshButton(view({}, { codex: true }), t, 'aiUsagePanel.refresh', ['claude'])).toContain('(command:aiUsagePanel.refresh)');
   });
 
@@ -134,6 +136,11 @@ describe('refreshButton', () => {
   it('leaves no other link in the tooltip, whatever the CLI names a limit', () => {
     const codex = okState([usageWindow({ bucket: { id: 'x', name: '[a](command:workbench.action.quit)' } })]);
     expect(statusBarTooltip(view({ codex }), NOW, t, formatDateTime)).not.toMatch(/(?<!\\)\]\(/);
+  });
+
+  it('leaves no HTML of the CLI in the tooltip, which supports HTML', () => {
+    const codex = okState([usageWindow({ bucket: { id: 'x', name: '<a href="command:x">a</a>' } })]);
+    expect(statusBarTooltip(view({ codex }), NOW, t, formatDateTime)).not.toMatch(/(?<!\\)[<>]/);
   });
 });
 

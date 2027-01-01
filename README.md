@@ -93,7 +93,7 @@ How it reads the usage:
 
 What it shows:
 
-- The status bar shows the limits of the Gemini models, such as `Antigravity:[ 12% / 34% ]`. The limits of the Claude and GPT models are on rows of their own in the panel and the tooltip.
+- The status bar shows the limits of the Gemini models, such as `Agy:[ 12% / 34% ]` (`Agy` is short for Antigravity). The limits of the Claude and GPT models are on rows of their own in the panel and the tooltip.
 - A limit that the CLI does not report is shown as `—`. On a plan with only a weekly limit, the 5-hour limit is `—`.
 - A Gemini API key has no such limits.
 
