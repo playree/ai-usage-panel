@@ -157,7 +157,6 @@
         "aiUsagePanel.antigravity.enabled": {
           "type": "boolean",
           "default": false,
-          "scope": "machine",
           "markdownDescription": "%config.antigravity.enabled.description%",
           "order": 4
         },
@@ -169,7 +168,6 @@
           "order": 5
         },
         "aiUsagePanel.refreshMode": {
-          "scope": "machine",
           "type": "string",
           "enum": [
             "manual",

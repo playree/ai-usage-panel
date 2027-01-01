@@ -62,9 +62,9 @@ async function isExecutableFile(file: string): Promise<boolean> {
 }
 
 /**
- * A setting such as `aiUsagePanel.codex.executablePath` from the user settings only (including the remote machine's).
- * A value in the workspace or folder settings is never used: opening a folder must not choose a program for the
- * extension to run.
+ * A setting such as `aiUsagePanel.codex.executablePath` from the user settings only. In a remote window, the value in
+ * the remote settings comes before the one in the local user settings. A value in the workspace or folder settings is
+ * never used: opening a folder must not choose a program for the extension to run, or make it start one by itself.
  */
 function userSetting(key: string): unknown {
   return vscode.workspace.getConfiguration(SECTION).inspect<string>(key)?.globalValue;
@@ -169,7 +169,9 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   const isEnabled = (provider: Provider): boolean => {
-    const enabled = configuration().get<unknown>(ENABLED_SETTINGS[provider]);
+    const key = ENABLED_SETTINGS[provider];
+    // A provider that is off by default is turned on by the user, never by the settings of a workspace.
+    const enabled = ENABLED_DEFAULTS[provider] ? configuration().get<unknown>(key) : userSetting(key);
     return typeof enabled === 'boolean' ? enabled : ENABLED_DEFAULTS[provider];
   };
   const manager = new UsageManager(

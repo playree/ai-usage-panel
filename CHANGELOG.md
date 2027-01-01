@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **The usage is now read only when you refresh it.** Until now it was read at startup and every 5 minutes. After updating, no CLI is started until you refresh, and the values read last are shown. To go back to automatic refreshes, set the new setting `aiUsagePanel.refreshMode` to `auto` (the default is `manual`). It applies to every service. Only user settings can enable automatic refreshes.
+- **The usage is now read only when you refresh it.** Until now it was read at startup and every 5 minutes. After updating, no CLI is started until you refresh, and the values read last are shown. To go back to automatic refreshes, set the new setting `aiUsagePanel.refreshMode` to `auto` (the default is `manual`). It applies to every service. Workspace settings cannot enable automatic refreshes.
 - Google Antigravity: shows the 5-hour and weekly limits of the Gemini models, and those of the Claude and GPT models on rows of their own, read with `agy usage --json` of the official CLI (1.6.7 or later). It is off by default. Before you turn on `aiUsagePanel.antigravity.enabled`, read the README: it is not clear whether Google allows other apps to read these limits regularly, and the CLI also starts the MCP servers set up in Antigravity. It is never read automatically more than once every 5 minutes on a machine. Tested only on Linux. `aiUsagePanel.antigravity.executablePath` sets the path of the CLI.
 - The tooltip of the status bar has a link to refresh. In the manual mode, the status bar shows a spinning icon while a refresh runs.
 - In the manual mode, `codex app-server` is stopped after each read instead of being kept running. The panel offers a refresh while nothing has been read yet.

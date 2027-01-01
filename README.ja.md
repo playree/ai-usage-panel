@@ -122,15 +122,17 @@ CLI のインストールとログインは、AI Usage Panel が動作するホ�
 
 変更は VS Code を再起動せずに反映します。
 
+リモートのウィンドウ（Remote SSH・WSL・Dev Containers）では、すべてのホストに使う値は **ユーザー** タブで、そのホストだけに使う値は **リモート** タブで設定します。両方にあるときは、リモート設定を優先します。`executablePath` の設定は、ホストごとにパスが異なるため、リモートタブにだけ表示されます。
+
 | 設定 | 既定値 | 説明 |
 | --- | --- | --- |
 | `aiUsagePanel.claude.enabled` | `true` | Claude Code の利用枠を読み取って表示します。オフにすると `claude` の新規起動を止めます。パネルとステータスバーからも Claude を隠します。実行中の利用枠の確認は完了まで続けます。 |
 | `aiUsagePanel.claude.executablePath` | （空） | Claude Code CLI の絶対パス。空のときは PATH から `claude` を探します（Claude Code 拡張に同梱の `claude` は使いません）。ユーザー設定の値だけを使います。ワークスペースの設定の値は無視します。 |
 | `aiUsagePanel.codex.enabled` | `true` | Codex の利用枠を読み取って表示します。オフのときは `codex` を起動しません。パネルとステータスバーにも Codex を表示しません。 |
 | `aiUsagePanel.codex.executablePath` | （空） | Codex CLI の絶対パス。空のときは PATH から `codex` を探します。ユーザー設定の値だけを使います。ワークスペースの設定の値は無視します。 |
-| `aiUsagePanel.antigravity.enabled` | `false` | Google Antigravity の利用枠を読み取って表示します。オフのときは `agy` を起動しません。オンにする前に [Google Antigravity](#google-antigravity) を確認してください。ユーザー設定の値だけを使います。ワークスペースの設定の値は無視します。 |
+| `aiUsagePanel.antigravity.enabled` | `false` | Google Antigravity の利用枠を読み取って表示します。オフのときは `agy` を起動しません。オンにする前に [Google Antigravity](#google-antigravity) を確認してください。ワークスペースの設定の値は無視します。 |
 | `aiUsagePanel.antigravity.executablePath` | （空） | Antigravity CLI の絶対パス。空のときは PATH から `agy` を探します。ユーザー設定の値だけを使います。ワークスペースの設定の値は無視します。 |
-| `aiUsagePanel.refreshMode` | `manual` | すべてのサービスの利用枠を読み取るタイミング。`manual` は更新の操作をしたときだけ、`auto` は加えて起動時と下の間隔ごとに読み取ります。ユーザー設定の値だけを使い、ワークスペースの設定は無視します。 |
+| `aiUsagePanel.refreshMode` | `manual` | すべてのサービスの利用枠を読み取るタイミング。`manual` は更新の操作をしたときだけ、`auto` は加えて起動時と下の間隔ごとに読み取ります。ワークスペースの設定の値は無視します。 |
 | `aiUsagePanel.refreshIntervalSeconds` | `300` | `auto` のときに、利用枠を読み取る間隔（秒）。最小は 60 で、小さい値は 60 として扱います。失敗が続いたときは、間隔の代わりに 1 分・2 分・4 分…と最大 30 分まで延ばしながら再試行します。Claude の読み取りが CLI の中で処理されたと確認できなかったときは、手動で更新するまで Claude を自動では読み取りません。Antigravity は、この値に関わらず 5 分以上の間隔を空けます。 |
 | `aiUsagePanel.staleAfterMinutes` | `15` | 最後に読み取った値を古い値として表示するまでの時間（分）。 |
 | `aiUsagePanel.percentDisplay` | `used` | パーセントで表示する内容。`used` は使用量（`使用 22%` など）、`remaining` は残量（`残り 78%` など）。バーの色はどちらでも同じです。 |

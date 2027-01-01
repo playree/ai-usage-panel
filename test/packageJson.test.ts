@@ -65,11 +65,17 @@ describe('package.json', () => {
   it('does not let a workspace set the CLI to run', () => {
     const properties = contributes.configuration.properties;
     expect(properties['aiUsagePanel.claude.executablePath'].scope).toBe('machine');
-    expect(properties['aiUsagePanel.refreshMode'].scope).toBe('machine');
     expect(properties['aiUsagePanel.codex.executablePath'].scope).toBe('machine');
-    expect(properties['aiUsagePanel.antigravity.enabled'].scope).toBe('machine');
     expect(properties['aiUsagePanel.antigravity.executablePath'].scope).toBe('machine');
   });
+
+  // With the scope "machine", a remote window shows them only in the Remote tab. extension.ts ignores workspace values.
+  it.each(['aiUsagePanel.antigravity.enabled', 'aiUsagePanel.refreshMode'])(
+    'shows %s in both the User and the Remote settings',
+    (key) => {
+      expect(contributes.configuration.properties[key].scope).toBeUndefined();
+    },
+  );
 
   it.each(['aiUsagePanel.openPanel', 'aiUsagePanel.refresh', 'aiUsagePanel.openDiagnostics'])(
     'shows the command %s in the command palette',

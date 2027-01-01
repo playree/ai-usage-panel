@@ -122,15 +122,17 @@ What it shows:
 
 Changes take effect without restarting VS Code.
 
+In a remote window (Remote SSH, WSL or Dev Containers), set them in the **User** tab for every host, or in the **Remote** tab for that host only. The Remote settings take precedence. The `executablePath` settings are shown only in the Remote tab, because the path depends on the host.
+
 | Setting | Default | Description |
 | --- | --- | --- |
 | `aiUsagePanel.claude.enabled` | `true` | Read and show the usage limits of Claude Code. Turning it off prevents new `claude` processes. It also hides Claude from the panel and status bar. A usage check already running can finish. |
 | `aiUsagePanel.claude.executablePath` | (empty) | The absolute path of the Claude Code CLI. Leave empty to find `claude` on PATH (the copy inside the Claude Code extension is not used). Only the user settings are read. A value in workspace settings is ignored. |
 | `aiUsagePanel.codex.enabled` | `true` | Read and show the usage limits of Codex. When off, `codex` is not started. Codex is also left out of the panel and the status bar. |
 | `aiUsagePanel.codex.executablePath` | (empty) | The absolute path of the Codex CLI. Leave empty to find `codex` on PATH. Only the user settings are read. A value in workspace settings is ignored. |
-| `aiUsagePanel.antigravity.enabled` | `false` | Read and show the usage limits of Google Antigravity. When off, `agy` is not started. See [Google Antigravity](#google-antigravity) before you turn it on. Only the user settings are read. A value in workspace settings is ignored. |
+| `aiUsagePanel.antigravity.enabled` | `false` | Read and show the usage limits of Google Antigravity. When off, `agy` is not started. See [Google Antigravity](#google-antigravity) before you turn it on. A value in workspace settings is ignored. |
 | `aiUsagePanel.antigravity.executablePath` | (empty) | The absolute path of the Antigravity CLI. Leave empty to find `agy` on PATH. Only the user settings are read. A value in workspace settings is ignored. |
-| `aiUsagePanel.refreshMode` | `manual` | When to read the usage limits of every service: `manual` (only when you refresh) or `auto` (also at startup and at the interval below). Only user settings apply. Workspace settings are ignored. |
+| `aiUsagePanel.refreshMode` | `manual` | When to read the usage limits of every service: `manual` (only when you refresh) or `auto` (also at startup and at the interval below). A value in workspace settings is ignored. |
 | `aiUsagePanel.refreshIntervalSeconds` | `300` | How often to read the usage limits in the `auto` mode, in seconds. The minimum is 60. A smaller value is read as 60. After failures in a row, it tries again after 1 minute, then 2, 4… up to 30 minutes, instead of the interval. If a Claude read cannot be confirmed to be handled locally, Claude is not read automatically again until a manual refresh. Antigravity waits at least 5 minutes, whatever this says. |
 | `aiUsagePanel.staleAfterMinutes` | `15` | After how many minutes the values read last are shown as stale. |
 | `aiUsagePanel.percentDisplay` | `used` | What the percentages show: `used` (how much is used, such as `22% used`) or `remaining` (how much is left, such as `78% left`). The colour of the bars is the same either way. |
