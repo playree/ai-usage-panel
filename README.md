@@ -50,7 +50,7 @@ The extension does not rely on the sign-in of the Claude or ChatGPT desktop apps
 
 The extension runs each CLI as a child process on the same host as the extension. `aiUsagePanel.refreshMode` chooses when:
 
-- **`manual`** (the default): only when you refresh, from the tooltip of the status bar, the panel or **AI Usage Panel: Refresh Usage**. No CLI is started until then. At startup, the values read last are shown.
+- **`manual`** (the default): only when you refresh, from the tooltip of the status bar, the panel or **AI Usage Panel: Refresh Usage**. No CLI is started until then. At startup, the values read last are shown. Values read in another window are shown when you switch to the window.
 - **`auto`**: also at startup and every `aiUsagePanel.refreshIntervalSeconds` seconds (5 minutes by default).
 
 ### Claude Code

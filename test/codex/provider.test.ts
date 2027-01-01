@@ -402,4 +402,21 @@ describe('CodexProvider', () => {
     await h.provider.loadCached();
     expect(h.provider.currentState).toEqual({ status: 'cached', snapshot: cached, lastAttemptAtMs: null });
   });
+
+  it('shows the values another window has read since, but none older than its own last attempt', async () => {
+    const cached: UsageSnapshot = { schemaVersion: 1, provider: 'codex', windows: [], observedAtMs: 1, sourceUpdatedAtMs: null };
+    const h = createHarness({ mode: 'unauthenticated', cached });
+    const signedOut = await h.provider.refresh();
+    expect(signedOut.status).toBe('unauthenticated');
+    await h.provider.loadCached();
+    expect(h.provider.currentState).toBe(signedOut);
+
+    cached.observedAtMs = Date.now() + 1000;
+    await h.provider.loadCached();
+    expect(h.provider.currentState).toEqual({ status: 'cached', snapshot: cached, lastAttemptAtMs: signedOut.lastAttemptAtMs });
+    const shown = h.provider.currentState;
+    await h.provider.loadCached();
+    expect(h.provider.currentState).toBe(shown);
+    expect(h.spawns).toHaveLength(1);
+  });
 });

@@ -284,6 +284,13 @@ export function activate(context: vscode.ExtensionContext): void {
     ),
     vscode.commands.registerCommand('aiUsagePanel.openSettings', openSettings),
     vscode.commands.registerCommand('aiUsagePanel.openDiagnostics', () => log.show()),
+    // In the manual mode, nothing else brings in the values that another window has read.
+    vscode.window.onDidChangeWindowState(({ focused }) => {
+      if (!focused || isAutomatic()) return;
+      for (const name of PROVIDER_ORDER) {
+        if (manager.view.enabled[name]) void providers[name].provider.loadCached().catch(() => undefined);
+      }
+    }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       restart('codex');
       restart('claude');

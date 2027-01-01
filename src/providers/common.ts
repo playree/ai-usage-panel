@@ -77,12 +77,16 @@ export abstract class ProviderBase {
     return { dispose: () => this.listeners.delete(listener) };
   }
 
-  /** Shows the saved snapshot (as cached) until the first refresh ends. */
+  /**
+   * Shows the saved snapshot (as cached) when it is newer than what is shown and than the last attempt to read: at
+   * startup, and when another window has read the values since. It starts no CLI.
+   */
   async loadCached(): Promise<void> {
     const snapshot = await this.shared.cache.read(this.provider);
-    if (snapshot !== null && !this.disposed && this.state.status === 'unknown' && this.state.snapshot === null) {
-      this.setState({ status: 'cached', snapshot, lastAttemptAtMs: null });
-    }
+    if (snapshot === null || this.disposed) return;
+    const { snapshot: shown, lastAttemptAtMs, autoRefreshStopped } = this.state;
+    if (snapshot.observedAtMs <= Math.max(shown?.observedAtMs ?? 0, lastAttemptAtMs ?? 0)) return;
+    this.setState({ status: 'cached', snapshot, lastAttemptAtMs, ...(autoRefreshStopped === true ? { autoRefreshStopped } : {}) });
   }
 
   /** Marks the provider as stopped and drops the listeners. */
