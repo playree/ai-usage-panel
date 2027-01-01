@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { escapeMarkdown, nextTextChangeMs, refreshingIcon, refreshLink, statusBarText, statusBarTooltip, windowLine } from '../src/view/statusBar';
+import { escapeMarkdown, nextTextChangeMs, refreshButton, refreshingIcon, statusBarText, statusBarTooltip, windowLine } from '../src/view/statusBar';
 import { EMPTY, FIVE_HOUR, HOUR, ja, MINUTE, NOW, okState, recordingTranslate, usageWindow, view, WEEKLY } from './helpers/views';
 
 const messages = new Set<string>();
@@ -106,11 +106,29 @@ describe('statusBarTooltip', () => {
   });
 });
 
-describe('refreshLink', () => {
+describe('refreshButton', () => {
   it('runs the refresh command, unless a refresh is running', () => {
-    expect(refreshLink(view({}), tJa, 'aiUsagePanel.refresh')).toBe('[$(refresh) 更新](command:aiUsagePanel.refresh)');
-    expect(refreshLink(view({}, { codex: true }), t, 'aiUsagePanel.refresh')).toBe('$(sync~spin) Refreshing…');
-    expect(refreshLink(view({}, { codex: true }), t, 'aiUsagePanel.refresh', ['claude'])).toContain('(command:aiUsagePanel.refresh)');
+    expect(refreshButton(view({}), tJa, 'aiUsagePanel.refresh')).toMatch(
+      /^\[<span style="[^"]+">&nbsp;&nbsp;\$\(refresh\) 更新&nbsp;&nbsp;<\/span>\]\(command:aiUsagePanel\.refresh\)$/,
+    );
+    expect(refreshButton(view({}, { codex: true }), t, 'aiUsagePanel.refresh')).toBe('$(sync~spin) Refreshing…');
+    expect(refreshButton(view({}, { codex: true }), t, 'aiUsagePanel.refresh', ['claude'])).toContain('(command:aiUsagePanel.refresh)');
+  });
+
+  // Copied from markdownRenderer.ts of VS Code, which drops the whole style when it does not match.
+  it.each([
+    [
+      '1.100',
+      /^(color\:(#[0-9a-fA-F]+|var\(--vscode(-[a-zA-Z0-9]+)+\));)?(background-color\:(#[0-9a-fA-F]+|var\(--vscode(-[a-zA-Z0-9]+)+\));)?(border-radius:[0-9]+px;)?$/,
+    ],
+    [
+      '1.151',
+      /^(color\:(#[0-9a-fA-F]+|var\(--vscode(-[a-zA-Z0-9]+)+\));)?(background-color\:(#[0-9a-fA-F]+|var\(--vscode(-[a-zA-Z0-9]+)+\));)?(display\:inline-block;)?(border-radius:[0-9]+px;)?$/,
+    ],
+  ])('has a style that VS Code %s keeps', (_version, allowed) => {
+    const style = /style="([^"]*)"/.exec(refreshButton(view({}), t, 'aiUsagePanel.refresh'))?.[1];
+    expect(style).toContain('background-color:var(--vscode-button-background);');
+    expect(style).toMatch(allowed);
   });
 
   it('leaves no other link in the tooltip, whatever the CLI names a limit', () => {

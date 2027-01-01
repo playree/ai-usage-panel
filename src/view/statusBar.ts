@@ -163,13 +163,20 @@ export function refreshingIcon(view: UsageView, providers: readonly Provider[] =
 }
 
 /**
- * The last line of the tooltip: a link that runs the refresh command, or that a refresh is running. The tooltip must
- * trust that command, and only that one.
+ * The colors of a button. VS Code keeps the style of a `<span>` in a trusted tooltip only when it has exactly these
+ * properties in this order, without spaces; `<button>` and padding are not allowed.
  */
-export function refreshLink(view: UsageView, t: Translate, command: string, providers: readonly Provider[] = enabledProviders(view)): string {
+const BUTTON_STYLE =
+  'color:var(--vscode-button-foreground);background-color:var(--vscode-button-background);border-radius:4px;';
+
+/**
+ * The last line of the tooltip: a link that looks like a button and runs the refresh command, or that a refresh is
+ * running. The tooltip must trust that command, and only that one.
+ */
+export function refreshButton(view: UsageView, t: Translate, command: string, providers: readonly Provider[] = enabledProviders(view)): string {
   return isAnyRefreshing(view, providers)
     ? `$(sync~spin) ${escapeMarkdown(t('Refreshing…'))}`
-    : `[$(refresh) ${escapeMarkdown(t('Refresh'))}](command:${command})`;
+    : `[<span style="${BUTTON_STYLE}">&nbsp;&nbsp;$(refresh) ${escapeMarkdown(t('Refresh'))}&nbsp;&nbsp;</span>](command:${command})`;
 }
 
 /** The Markdown of the tooltip: every window with its reset date and time left, when it was read, and the errors. */

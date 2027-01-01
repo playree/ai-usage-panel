@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import type { UsageManager } from '../services/usageManager';
 import { dateTimeFormatter, type PercentDisplay } from '../time';
-import { enabledProviders, nextTextChangeMs, refreshingIcon, refreshLink, statusBarText, statusBarTooltip } from './statusBar';
+import { enabledProviders, nextTextChangeMs, refreshButton, refreshingIcon, statusBarText, statusBarTooltip } from './statusBar';
 
 const MINUTE_MS = 60_000;
 export const STATUS_BAR_ENABLED = 'statusBar.enabled';
@@ -21,7 +21,7 @@ export class StatusBarController implements vscode.Disposable {
     private readonly manager: UsageManager,
     private readonly section: string,
     openPanelCommand: string,
-    /** The command of the refresh link in the tooltip. */
+    /** The command of the refresh button in the tooltip. */
     private readonly refreshCommand: string,
     /** `aiUsagePanel.staleAfterMinutes` in milliseconds. The caller redraws the views when it changes. */
     private readonly staleAfterMs: () => number,
@@ -84,7 +84,7 @@ export class StatusBarController implements vscode.Disposable {
     const tooltip = new vscode.MarkdownString(
       [
         statusBarTooltip(view, now, vscode.l10n.t, this.formatDateTime, staleAfterMs, providers, display),
-        refreshLink(view, vscode.l10n.t, this.refreshCommand, providers),
+        refreshButton(view, vscode.l10n.t, this.refreshCommand, providers),
       ].join('\n\n---\n\n'),
     );
     tooltip.supportThemeIcons = true;

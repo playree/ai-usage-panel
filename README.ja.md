@@ -13,7 +13,7 @@ Claude Code と Codex の利用枠（5 時間枠・週間枠）の使用量と�
   - 不明な値と、リセット時刻を過ぎてまだ取得し直していない値は `—` と表示します。
   - 取得から 15 分（`aiUsagePanel.staleAfterMinutes`）を過ぎた値は、先頭に `~` を付けます。
   - ツールチップには、各枠のリセット日時と残り時間を表示します。取得した時刻とエラーも表示します。
-  - ツールチップのリンクから、有効なサービスをすべて更新できます。
+  - ツールチップのボタンから、有効なサービスをすべて更新できます。
   - クリックするとパネルを開きます。
 - **パネル**（Activity Bar の AI Usage Panel）: 有効なサービスのカードを表示します（既定は Claude と Codex）。
   - 各カードには、5 時間枠と週間枠の使用量（`使用 22%` など）とバーを表示します。リセットまでの時間（リセット日時はツールチップ）と最終取得の時刻も表示します。
@@ -74,12 +74,9 @@ CLI のインストールとログインは、AI Usage Panel が動作するホ�
 
 ### Google Antigravity
 
-既定ではオフです。オンにするまで、拡張は `agy` を起動しません。
+利用枠の取得には Antigravity CLI（`agy`）を使います。既定ではオフで、オンにするまで、拡張は `agy` を起動しません。
 
-**オンにする前に確認してください。**
-
-- **規約:** 他のアプリが Antigravity CLI を使って利用枠を定期的に読み取ることを、Google が認めているかは明確ではありません。Google が公開している規約は公式 CLI の非対話の実行を認めていますが、Google のフォーラムには `/usage` の利用はサポート対象外という回答もあります。自分に適用される[規約](https://antigravity.google/terms)を確認し、自分の判断でオンにしてください。
-- **MCP サーバー:** `agy usage` を実行すると、CLI は Antigravity に設定した MCP サーバーも起動します。CLI には、これを 1 回の実行だけ止める方法がありません。止めたいときは、`agy mcp disable <名前>` でそのサーバーを無効にします（Antigravity 全体に効きます）。
+`agy usage` を実行すると、CLI は Antigravity に設定した MCP サーバーも起動します。CLI には、これを 1 回の実行だけ止める方法がありません。止めたいときは、`agy mcp disable <名前>` でそのサーバーを無効にします（Antigravity 全体に効きます）。
 
 使い方:
 
@@ -130,7 +127,7 @@ CLI のインストールとログインは、AI Usage Panel が動作するホ�
 | `aiUsagePanel.claude.executablePath` | （空） | Claude Code CLI の絶対パス。空のときは PATH から `claude` を探します（Claude Code 拡張に同梱の `claude` は使いません）。ユーザー設定の値だけを使います。ワークスペースの設定の値は無視します。 |
 | `aiUsagePanel.codex.enabled` | `true` | Codex の利用枠を読み取って表示します。オフのときは `codex` を起動しません。パネルとステータスバーにも Codex を表示しません。 |
 | `aiUsagePanel.codex.executablePath` | （空） | Codex CLI の絶対パス。空のときは PATH から `codex` を探します。ユーザー設定の値だけを使います。ワークスペースの設定の値は無視します。 |
-| `aiUsagePanel.antigravity.enabled` | `false` | Google Antigravity の利用枠を読み取って表示します。オフのときは `agy` を起動しません。オンにする前に [Google Antigravity](#google-antigravity) を確認してください。ワークスペースの設定の値は無視します。 |
+| `aiUsagePanel.antigravity.enabled` | `false` | Google Antigravity の利用枠を読み取って表示します。オフのときは `agy` を起動しません。詳しくは [Google Antigravity](#google-antigravity) を参照してください。ワークスペースの設定の値は無視します。 |
 | `aiUsagePanel.antigravity.executablePath` | （空） | Antigravity CLI の絶対パス。空のときは PATH から `agy` を探します。ユーザー設定の値だけを使います。ワークスペースの設定の値は無視します。 |
 | `aiUsagePanel.refreshMode` | `manual` | すべてのサービスの利用枠を読み取るタイミング。`manual` は更新の操作をしたときだけ、`auto` は加えて起動時と下の間隔ごとに読み取ります。ワークスペースの設定の値は無視します。 |
 | `aiUsagePanel.refreshIntervalSeconds` | `300` | `auto` のときに、利用枠を読み取る間隔（秒）。最小は 60 で、小さい値は 60 として扱います。失敗が続いたときは、間隔の代わりに 1 分・2 分・4 分…と最大 30 分まで延ばしながら再試行します。Claude の読み取りが CLI の中で処理されたと確認できなかったときは、手動で更新するまで Claude を自動では読み取りません。Antigravity は、この値に関わらず 5 分以上の間隔を空けます。 |

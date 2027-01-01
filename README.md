@@ -13,7 +13,7 @@ A VS Code extension that shows how much of the usage limits of Claude Code and C
   - A value that is unknown, or whose window has reset and has not been read again, is shown as `—`.
   - A value older than 15 minutes (`aiUsagePanel.staleAfterMinutes`) starts with `~`.
   - The tooltip has the reset date and the time left of every limit. It also has when the values were read, and any error.
-  - The tooltip also has a link to refresh the usage of every service that is turned on.
+  - The tooltip also has a button to refresh the usage of every service that is turned on.
   - Click it to open the panel.
 - **Panel** (AI Usage Panel in the Activity Bar): a card for each service that is turned on (Claude and Codex by default).
   - Each card shows the limit used (such as `22% used`) and a bar for the 5-hour and the weekly limit. It also shows the time until the reset (the reset date in the tooltip) and when the values were read.
@@ -74,12 +74,9 @@ The extension runs each CLI as a child process on the same host as the extension
 
 ### Google Antigravity
 
-This is off by default: the extension does not start `agy` until you turn it on.
+The extension reads these limits with the Antigravity CLI (`agy`). This is off by default: the extension does not start `agy` until you turn it on.
 
-**Before you turn it on:**
-
-- **Terms:** it is not clear whether Google allows other apps to read these limits regularly with the Antigravity CLI. Google's published terms allow running the official CLI non-interactively, but an answer in Google's forum says that using `/usage` this way is not supported. Check the [terms](https://antigravity.google/terms) that apply to you, and decide for yourself.
-- **MCP servers:** when `agy usage` runs, the CLI also starts the MCP servers set up in Antigravity. The CLI has no way to prevent that for a single run. To prevent it, turn a server off with `agy mcp disable <name>` (this applies to all of Antigravity).
+When `agy usage` runs, the CLI also starts the MCP servers set up in Antigravity. The CLI has no way to prevent that for a single run. To prevent it, turn a server off with `agy mcp disable <name>` (this applies to all of Antigravity).
 
 To use it:
 
@@ -130,7 +127,7 @@ In a remote window (Remote SSH, WSL or Dev Containers), set them in the **User**
 | `aiUsagePanel.claude.executablePath` | (empty) | The absolute path of the Claude Code CLI. Leave empty to find `claude` on PATH (the copy inside the Claude Code extension is not used). Only the user settings are read. A value in workspace settings is ignored. |
 | `aiUsagePanel.codex.enabled` | `true` | Read and show the usage limits of Codex. When off, `codex` is not started. Codex is also left out of the panel and the status bar. |
 | `aiUsagePanel.codex.executablePath` | (empty) | The absolute path of the Codex CLI. Leave empty to find `codex` on PATH. Only the user settings are read. A value in workspace settings is ignored. |
-| `aiUsagePanel.antigravity.enabled` | `false` | Read and show the usage limits of Google Antigravity. When off, `agy` is not started. See [Google Antigravity](#google-antigravity) before you turn it on. A value in workspace settings is ignored. |
+| `aiUsagePanel.antigravity.enabled` | `false` | Read and show the usage limits of Google Antigravity. When off, `agy` is not started. See [Google Antigravity](#google-antigravity). A value in workspace settings is ignored. |
 | `aiUsagePanel.antigravity.executablePath` | (empty) | The absolute path of the Antigravity CLI. Leave empty to find `agy` on PATH. Only the user settings are read. A value in workspace settings is ignored. |
 | `aiUsagePanel.refreshMode` | `manual` | When to read the usage limits of every service: `manual` (only when you refresh) or `auto` (also at startup and at the interval below). A value in workspace settings is ignored. |
 | `aiUsagePanel.refreshIntervalSeconds` | `300` | How often to read the usage limits in the `auto` mode, in seconds. The minimum is 60. A smaller value is read as 60. After failures in a row, it tries again after 1 minute, then 2, 4… up to 30 minutes, instead of the interval. If a Claude read cannot be confirmed to be handled locally, Claude is not read automatically again until a manual refresh. Antigravity waits at least 5 minutes, whatever this says. |
