@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderState, UsageSnapshot } from '../../src/model';
 import {
   AntigravityProvider,
@@ -15,6 +16,11 @@ import type { CliChild, SpawnCli } from '../../src/providers/process';
 import { UsageRunGuard } from '../../src/providers/runGuard';
 import { UsageCache } from '../../src/services/cache';
 import { RefreshScheduler } from '../../src/services/scheduler';
+
+vi.mock(import('node:fs/promises'), async (original) => {
+  const fs = await original();
+  return { ...fs, writeFile: vi.fn(fs.writeFile) };
+});
 
 const FAKE_AGY = join(import.meta.dirname, 'fake-agy.mjs');
 const FOUND: ExecutableResult = { kind: 'found', path: '/opt/agy/bin/agy', source: 'path', ignoredSetting: false };
@@ -255,10 +261,20 @@ describe('AntigravityProvider', () => {
     expect(await h.guard.isPending()).toBe(false);
   });
 
-  it('shows an empty report as unknown and leaves the cache', async () => {
-    const h = createHarness({ mode: 'empty' });
-    expect((await h.provider.refresh()).status).toBe('unknown');
-    expect(cached).toBeNull();
+  it('replaces previous limits across windows after a verified empty report', async () => {
+    const cache = new UsageCache(join(root, 'state'), { now: () => now });
+    const first = createHarness({ cache });
+    const other = createHarness({ cache });
+    await first.provider.refresh();
+    await other.provider.loadCached();
+    expect(other.provider.currentState.snapshot?.windows).toHaveLength(4);
+
+    now += 1000;
+    first.set('empty');
+    expect((await first.provider.refresh()).status).toBe('unknown');
+    expect(await other.provider.refreshOutcome('auto')).toEqual({ ageMs: 0, succeeded: true });
+    expect(other.provider.currentState.snapshot?.windows).toEqual([]);
+    expect(other.runs).toEqual([]);
   });
 
   it('stops a run that does not end', async () => {
@@ -462,6 +478,23 @@ describe('AntigravityProvider', () => {
       await h.provider.refresh('manual');
       now -= 2 * MIN_AUTO_INTERVAL_MS;
       expect(await h.provider.refreshOutcome('auto')).toBe('success');
+    });
+
+    it('keeps the previous run time when a manual refresh fails partway through writing it', async () => {
+      const first = createHarness();
+      await first.provider.refresh();
+      now += 1000;
+      const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+      // The pending marker succeeds, then the timestamp write runs out of space.
+      vi.mocked(writeFile).mockImplementationOnce(fs.writeFile).mockImplementationOnce(async (path, _, options) => {
+        await fs.writeFile(path, '', options);
+        throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+      });
+      expect(await first.provider.refreshOutcome('manual')).toBe('failure');
+      expect(await first.guard.isPending()).toBe(false);
+      const other = createHarness();
+      expect(await other.provider.refreshOutcome('auto')).toEqual({ ageMs: 1000, succeeded: true });
+      expect(other.runs).toEqual([]);
     });
 
     it('does not read when the time of the run cannot be saved', async () => {

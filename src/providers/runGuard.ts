@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { join } from 'node:path';
 import { errorCode } from '../errors';
@@ -73,7 +74,15 @@ export class UsageRunGuard {
   }
 
   /** Called under the lock before asking for the usage. The file holds only the time. */
-  recordRun(atMs: number): Promise<void> {
-    return fs.writeFile(this.lastRunPath, String(atMs), { mode: 0o600 });
+  async recordRun(atMs: number): Promise<void> {
+    // A failed manual refresh must not truncate the time that still blocks automatic runs.
+    const temporary = `${this.lastRunPath}.${randomUUID()}.tmp`;
+    try {
+      await fs.writeFile(temporary, String(atMs), { flag: 'wx', mode: 0o600 });
+      await this.lock.withWindowsRetry(() => fs.rename(temporary, this.lastRunPath));
+    } catch (error) {
+      await fs.rm(temporary, { force: true }).catch(() => undefined);
+      throw error;
+    }
   }
 }

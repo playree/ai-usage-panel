@@ -254,16 +254,14 @@ export class AntigravityProvider extends ProviderBase {
           });
           signedOut = isNotSignedIn(login.stderr, login.code);
         }
-        // A valid empty report preserves old limits but supersedes a sign-out.
+        // A verified empty report supersedes both previous limits and a sign-out in every window.
         const readable = output.kind === 'verified' && output.succeeded && finished && usage.code === 0;
         const windows = readable ? parseUsageData(output.data) : null;
         const snapshot = windows === null ? null : toSnapshot(windows, this.now());
         const cached: UsageSnapshot | null = signedOut ? { ...toSnapshot([], this.now()), signedOut: true } : snapshot;
         if (cached !== null) {
           try {
-            if (signedOut || cached.windows.length > 0 || (await this.options.cache.read('antigravity'))?.signedOut) {
-              await this.options.cache.write(cached);
-            }
+            await this.options.cache.write(cached);
           } catch {
             this.options.log.warn('Antigravity: could not save the cache');
           }
