@@ -107,10 +107,14 @@ const summarizeGroup = (group) => ({
     : null,
 });
 const groups = output?.command?.data?.groups;
-/** Whether the groups, their buckets and the entries of both have the expected form. */
+const isObject = (/** @type {unknown} */ value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+/**
+ * Whether the groups, their buckets and the entries of both have the expected form. As in the extension, a group
+ * without buckets (missing or null) only holds information.
+ */
 const readable =
   Array.isArray(groups) &&
-  groups.every((group) => Array.isArray(group?.buckets) && group.buckets.every((/** @type {any} */ bucket) => bucket !== null && typeof bucket === 'object' && !Array.isArray(bucket)));
+  groups.every((group) => isObject(group) && (group.buckets == null || (Array.isArray(group.buckets) && group.buckets.every(isObject))));
 
 const summary = {
   agy,
@@ -123,7 +127,7 @@ const summary = {
   total_tokens: output?.usage?.total_tokens ?? null,
   // True only when the answer is that of the usage command and it took no turn and no token.
   consumedNothing: output?.command?.name === 'usage' && output.num_turns === 0 && output.usage?.total_tokens === 0,
-  // Null where the output does not have the expected form.
+  // Null where there is no list, or the output does not have the expected form.
   groups: Array.isArray(groups) ? groups.map(summarizeGroup) : null,
 };
 
