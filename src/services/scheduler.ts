@@ -38,10 +38,18 @@ export function nextDelayMs(intervalMs: number, consecutiveFailures: number): nu
 
 /**
  * - `interrupted`: the refresh was dropped (for example, a setting changed under it): the failure count stays.
- * - `halt`: a failure after which nothing is read until a manual refresh (for example, when reading the Claude limits
- *   may have used them). Automatic runs still come at the interval, to see whether the stop has ended.
+ * - `halt`: a failure after which nothing is read until a manual refresh (for example, when reading the limits may have
+ *   used them). Automatic runs still come at the interval, to see whether the stop has ended.
  */
 export type RefreshOutcome = 'success' | 'failure' | 'interrupted' | 'halt';
+
+/**
+ * An automatic refresh that did not read, because the usage was last asked for too recently, maybe by another window:
+ * `ageMs` ago, and whether that read succeeded. The next one counts from then. A manual refresh that is waiting still
+ * runs.
+ */
+export type SkippedRefresh = { ageMs: number; succeeded: boolean };
+export type RunOutcome = RefreshOutcome | SkippedRefresh;
 
 /** `manual`: the user asked for the refresh. `auto`: at start, by the timer, or after a setting changed. */
 export type RefreshTrigger = 'auto' | 'manual';
@@ -67,14 +75,18 @@ export class RefreshScheduler {
   private paused = false;
   /** Keeps an interrupted manual refresh from being replayed even if resume() comes before it finishes. */
   private pausedDuringRun = false;
+  /** The wait after a refresh that was skipped, in place of the usual one. */
+  private skippedDelayMs: number | null = null;
   private disposed = false;
 
   constructor(
-    private readonly run: (trigger: RefreshTrigger) => Promise<RefreshOutcome>,
+    private readonly run: (trigger: RefreshTrigger) => Promise<RunOutcome>,
     private intervalMs: number,
     private readonly timers: SchedulerTimers = defaultTimers,
     /** Whether automatic refreshes run (see setAutomatic). */
     private automatic = true,
+    /** The shortest wait between two refreshes, over the interval and the backoff (for Antigravity). */
+    private readonly minDelayMs = 0,
   ) {}
 
   get consecutiveFailures(): number {
@@ -108,7 +120,9 @@ export class RefreshScheduler {
     this.pausedDuringRun = false;
     this.running = this.runOnce(runTrigger).finally(() => {
       this.running = null;
-      if (!this.disposed && !this.paused) this.schedule(this.halted ? this.intervalMs : nextDelayMs(this.intervalMs, this.failures));
+      if (this.disposed || this.paused) return;
+      if (this.skippedDelayMs !== null) this.startTimer(this.skippedDelayMs);
+      else this.schedule(this.halted ? this.intervalMs : nextDelayMs(this.intervalMs, this.failures));
     });
     return this.running;
   }
@@ -184,11 +198,20 @@ export class RefreshScheduler {
   }
 
   private async runOnce(trigger: RefreshTrigger): Promise<void> {
-    let outcome: RefreshOutcome;
+    let outcome: RunOutcome;
+    this.skippedDelayMs = null;
     try {
       outcome = await this.run(trigger);
     } catch {
       outcome = 'failure';
+    }
+    if (typeof outcome === 'object') {
+      // The stop, if there was one, has ended: the run went past its check.
+      this.halted = false;
+      if (outcome.succeeded) this.failures = 0;
+      const waitMs = outcome.succeeded ? this.intervalMs : this.failures > 0 ? nextDelayMs(this.intervalMs, this.failures) : 0;
+      this.skippedDelayMs = Math.max(0, Math.max(waitMs, this.minDelayMs) - outcome.ageMs);
+      return;
     }
     if (outcome === 'success') this.failures = 0;
     else if (outcome === 'failure' || outcome === 'halt') this.failures++;
@@ -200,6 +223,10 @@ export class RefreshScheduler {
   }
 
   private schedule(delayMs: number): void {
+    this.startTimer(Math.max(delayMs, this.minDelayMs));
+  }
+
+  private startTimer(delayMs: number): void {
     this.clearTimer();
     if (!this.automatic) return;
     this.timer = this.timers.setTimeout(() => {

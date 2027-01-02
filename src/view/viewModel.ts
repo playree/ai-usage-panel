@@ -8,6 +8,7 @@ import {
   type ProviderState,
   type UsageWindow,
 } from '../model';
+import { MIN_AGY_VERSION } from '../providers/antigravity/parse';
 import { MIN_CLAUDE_VERSION } from '../providers/claude/parse';
 import type { UsageView } from '../services/usageManager';
 import { DEFAULT_PERCENT_DISPLAY, DEFAULT_STALE_AFTER_MS, type PercentDisplay, type Translate } from '../time';
@@ -70,7 +71,9 @@ export function displayWindows(provider: Provider, state: ProviderState): UsageW
   return [...main, ...others];
 }
 
-const ISSUE_MESSAGES: Record<Exclude<ProviderIssue, 'claudeUnsupportedVersion'>, string> = {
+type VersionIssue = 'claudeUnsupportedVersion' | 'antigravityUnsupportedVersion';
+
+const ISSUE_MESSAGES: Record<Exclude<ProviderIssue, VersionIssue>, string> = {
   claudeVersionRead: 'Could not read the Claude Code CLI version.',
   claudeVerification: 'Could not confirm that /usage ran locally without consuming the usage limits.',
   claudeCommandError: 'Claude Code reported an error while running /usage.',
@@ -78,6 +81,12 @@ const ISSUE_MESSAGES: Record<Exclude<ProviderIssue, 'claudeUnsupportedVersion'>,
   claudeMissingReport: 'Claude Code did not return a usage report.',
   claudeInvalidReport: 'Could not read the usage report from Claude Code.',
   claudeBusy: 'Another VS Code window is still reading the Claude usage.',
+  antigravityVersionRead: 'Could not read the Antigravity CLI version.',
+  antigravityVerification: 'Could not confirm that agy usage ran without consuming the usage limits.',
+  antigravityReadFailed: 'The Antigravity CLI did not return the usage. Check the network connection, then refresh.',
+  antigravityTimeout: 'The Antigravity CLI did not respond in time.',
+  antigravityInvalidReport: 'Could not read the usage report from the Antigravity CLI.',
+  antigravityBusy: 'Another VS Code window is still reading the Antigravity usage.',
   cliStart: 'Could not start the CLI.',
   cliNotFound: 'The CLI was not found on PATH. If you have just installed it, quit VS Code completely and start it again.',
   cliSettingNotRunnable: 'The file in the executablePath setting cannot be run.',
@@ -88,6 +97,69 @@ const ISSUE_MESSAGES: Record<Exclude<ProviderIssue, 'claudeUnsupportedVersion'>,
   'codex-protocol': 'The Codex CLI returned an unreadable response.',
   'codex-rpcError': 'The Codex CLI returned an error.',
 };
+
+/** What the notices say about each service, in English: the source strings of l10n/bundle.l10n.ja.json. */
+type ProviderMessages = {
+  install: string;
+  unavailable: string;
+  /** How to sign in, and the command to run for it. */
+  signIn: { message: string; command: string };
+  /** Signed in in a way that has no usage limits. Null when the CLI does not tell such a sign-in apart. */
+  noLimits: { message: string; command: string | null } | null;
+};
+
+const PROVIDER_MESSAGES: Readonly<Record<Provider, ProviderMessages>> = {
+  claude: {
+    install: 'Install the Claude Code CLI, or set aiUsagePanel.claude.executablePath to its path. The Claude Code extension for VS Code alone is not enough: the claude command is needed.',
+    unavailable: 'Could not use the Claude Code CLI (claude).',
+    signIn: {
+      message: 'Claude Code is not signed in. Run claude in a terminal, sign in with your Claude account, then refresh.',
+      command: 'claude',
+    },
+    noLimits: {
+      message: 'Usage limits are only available when Claude Code is signed in with a Claude subscription (such as Pro or Max). Signed in with an API key or through a third-party provider such as Amazon Bedrock or Google Vertex AI, no limits are shown.',
+      command: null,
+    },
+  },
+  codex: {
+    install: 'Install the Codex CLI, or set aiUsagePanel.codex.executablePath to its path.',
+    unavailable: 'Could not use the Codex CLI (codex).',
+    signIn: {
+      message: 'Codex is not signed in. Run codex login in a terminal, sign in with ChatGPT, then refresh.',
+      command: 'codex login',
+    },
+    noLimits: {
+      message: 'Usage limits are only available when Codex is signed in with ChatGPT. Signed in with an API key, no limits are shown. To sign in with ChatGPT, run codex login in a terminal.',
+      command: 'codex login',
+    },
+  },
+  antigravity: {
+    install: 'Install the Antigravity CLI (agy), or set aiUsagePanel.antigravity.executablePath to its path.',
+    unavailable: 'Could not use the Antigravity CLI (agy).',
+    signIn: {
+      message: 'The Antigravity CLI is not signed in. Run agy login in a terminal, sign in with your Google account, then refresh. A Gemini API key has no usage limits to show.',
+      command: 'agy login',
+    },
+    noLimits: null,
+  },
+};
+
+const UNSUPPORTED_VERSIONS: Readonly<Record<VersionIssue, { message: string; minimum: string; command: string }>> = {
+  claudeUnsupportedVersion: {
+    message: 'Update the Claude Code CLI to version {0} or later, for example with claude update.',
+    minimum: MIN_CLAUDE_VERSION.join('.'),
+    command: 'claude update',
+  },
+  antigravityUnsupportedVersion: {
+    message: 'Update the Antigravity CLI to version {0} or later, for example with agy update.',
+    minimum: MIN_AGY_VERSION.join('.'),
+    command: 'agy update',
+  },
+};
+
+function isVersionIssue(issue: ProviderIssue): issue is VersionIssue {
+  return Object.hasOwn(UNSUPPORTED_VERSIONS, issue);
+}
 
 const SETTING_ISSUES: ReadonlySet<ProviderIssue> = new Set(['cliSettingNotRunnable', 'cliScriptShim']);
 
@@ -119,9 +191,7 @@ function notConfiguredNotice(provider: Provider, state: ProviderState, detail: s
     return notice(
       'notConfigured',
       t('CLI not found'),
-      provider === 'claude'
-        ? t('Install the Claude Code CLI, or set aiUsagePanel.claude.executablePath to its path. The Claude Code extension for VS Code alone is not enough: the claude command is needed.')
-        : t('Install the Codex CLI, or set aiUsagePanel.codex.executablePath to its path.'),
+      t(PROVIDER_MESSAGES[provider].install),
       detail,
       null,
       actions(t, 'install', 'executablePath', 'refresh', 'diagnostics'),
@@ -131,7 +201,7 @@ function notConfiguredNotice(provider: Provider, state: ProviderState, detail: s
     'notConfigured',
     t('CLI unavailable'),
     // Not only a missing CLI: the detail tells the cause (see ProviderIssue).
-    provider === 'claude' ? t('Could not use the Claude Code CLI (claude).') : t('Could not use the Codex CLI (codex).'),
+    t(PROVIDER_MESSAGES[provider].unavailable),
     detail,
     null,
     state.issue !== undefined && SETTING_ISSUES.has(state.issue)
@@ -141,56 +211,33 @@ function notConfiguredNotice(provider: Provider, state: ProviderState, detail: s
 }
 
 function statusNotice(provider: Provider, state: ProviderState, t: Translate): NoticeModel | null {
-  if (state.issue === 'claudeUnsupportedVersion') {
+  if (state.issue !== undefined && isVersionIssue(state.issue)) {
+    const { message, minimum, command } = UNSUPPORTED_VERSIONS[state.issue];
     return notice(
       'unsupported',
       t('Unsupported CLI version'),
-      t('Update the Claude Code CLI to version {0} or later, for example with claude update.', MIN_CLAUDE_VERSION.join('.')),
+      t(message, minimum),
       '',
-      'claude update',
+      command,
       actions(t, 'install', 'refresh', 'diagnostics'),
     );
   }
   const detail = state.issue === undefined ? '' : t(ISSUE_MESSAGES[state.issue]);
+  const { signIn, noLimits } = PROVIDER_MESSAGES[provider];
   switch (state.status) {
     case 'notConfigured':
       return notConfiguredNotice(provider, state, detail, t);
     case 'unauthenticated':
-      return provider === 'claude'
-        ? notice(
-            'unauthenticated',
-            t('Not signed in'),
-            t('Claude Code is not signed in. Run claude in a terminal, sign in with your Claude account, then refresh.'),
-            detail,
-            'claude',
-            actions(t, 'refresh', 'diagnostics'),
-          )
-        : notice(
-            'unauthenticated',
-            t('Not signed in'),
-            t('Codex is not signed in. Run codex login in a terminal, sign in with ChatGPT, then refresh.'),
-            detail,
-            'codex login',
-            actions(t, 'refresh', 'diagnostics'),
-          );
+      return notice('unauthenticated', t('Not signed in'), t(signIn.message), detail, signIn.command, actions(t, 'refresh', 'diagnostics'));
     case 'unsupported':
-      return provider === 'claude'
-        ? notice(
-            'unsupported',
-            t('No usage limits'),
-            t('Usage limits are only available when Claude Code is signed in with a Claude subscription (such as Pro or Max). Signed in with an API key or through a third-party provider such as Amazon Bedrock or Google Vertex AI, no limits are shown.'),
-            detail,
-            null,
-            actions(t, 'refresh', 'diagnostics'),
-          )
-        : notice(
-            'unsupported',
-            t('No usage limits'),
-            t('Usage limits are only available when Codex is signed in with ChatGPT. Signed in with an API key, no limits are shown. To sign in with ChatGPT, run codex login in a terminal.'),
-            detail,
-            'codex login',
-            actions(t, 'refresh', 'diagnostics'),
-          );
+      return notice(
+        'unsupported',
+        t('No usage limits'),
+        t(noLimits?.message ?? 'Could not read the usage.'),
+        detail,
+        noLimits?.command ?? null,
+        actions(t, 'refresh', 'diagnostics'),
+      );
     case 'error':
       return notice('error', t('Error'), t('Could not read the usage.'), detail, null, actions(t, 'refresh', 'diagnostics'));
     default:
@@ -278,8 +325,8 @@ export function buildWelcome(view: UsageView, t: Translate): WelcomeModel | null
   if (enabled.length === 0) {
     return {
       kind: 'noneEnabled',
-      title: t('Claude and Codex are turned off'),
-      message: t('Turn on aiUsagePanel.claude.enabled or aiUsagePanel.codex.enabled in the settings to show their usage.'),
+      title: t('Every service is turned off'),
+      message: t('Turn on aiUsagePanel.claude.enabled, aiUsagePanel.codex.enabled or aiUsagePanel.antigravity.enabled in the settings to show the usage.'),
       button: { action: 'openSettings', label: t('Open Settings') },
     };
   }

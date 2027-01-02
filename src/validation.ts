@@ -47,7 +47,7 @@ export function toEpochMsFromSeconds(value: unknown): number | null {
   return seconds === null ? null : toEpochMs(seconds * 1000);
 }
 
-/** An ISO 8601 date and time with an explicit time zone (Claude Code `/usage` `resets_at`), as milliseconds. */
+/** An ISO 8601 date and time with an explicit time zone (Claude Code `/usage` `resets_at`, `agy usage` `reset_time`), as milliseconds. */
 export function toEpochMsFromIso(value: unknown): number | null {
   const match = typeof value === 'string' ? ISO_DATE_TIME.exec(value) : null;
   if (match === null) return null;
@@ -141,6 +141,7 @@ export function parseUsageSnapshot(value: unknown): UsageSnapshot | null {
   return {
     schemaVersion: 1,
     provider,
+    ...(provider === 'antigravity' && value.signedOut === true && value.windows.length === 0 ? { signedOut: true } : {}),
     windows: value.windows.map(parseUsageWindow).filter((window) => window !== null),
     observedAtMs,
     sourceUpdatedAtMs: toEpochMs(value.sourceUpdatedAtMs),

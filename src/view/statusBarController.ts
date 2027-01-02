@@ -1,8 +1,7 @@
 import * as vscode from 'vscode';
-import { PROVIDERS } from '../model';
 import type { UsageManager } from '../services/usageManager';
 import { dateTimeFormatter, type PercentDisplay } from '../time';
-import { nextTextChangeMs, refreshingIcon, refreshLink, statusBarText, statusBarTooltip } from './statusBar';
+import { enabledProviders, nextTextChangeMs, refreshButton, refreshingIcon, statusBarText, statusBarTooltip } from './statusBar';
 
 const MINUTE_MS = 60_000;
 export const STATUS_BAR_ENABLED = 'statusBar.enabled';
@@ -22,7 +21,7 @@ export class StatusBarController implements vscode.Disposable {
     private readonly manager: UsageManager,
     private readonly section: string,
     openPanelCommand: string,
-    /** The command of the refresh link in the tooltip. */
+    /** The command of the refresh button in the tooltip. */
     private readonly refreshCommand: string,
     /** `aiUsagePanel.staleAfterMinutes` in milliseconds. The caller redraws the views when it changes. */
     private readonly staleAfterMs: () => number,
@@ -68,7 +67,7 @@ export class StatusBarController implements vscode.Disposable {
   private update(): void {
     if (!this.enabled) return;
     const view = this.manager.view;
-    const providers = PROVIDERS.filter((provider) => view.enabled[provider]);
+    const providers = enabledProviders(view);
     this.stopTimer();
     if (providers.length === 0) {
       this.item.hide();
@@ -85,11 +84,14 @@ export class StatusBarController implements vscode.Disposable {
     const tooltip = new vscode.MarkdownString(
       [
         statusBarTooltip(view, now, vscode.l10n.t, this.formatDateTime, staleAfterMs, providers, display),
-        refreshLink(view, vscode.l10n.t, this.refreshCommand, providers),
+        refreshButton(view, vscode.l10n.t, this.refreshCommand, providers),
       ].join('\n\n---\n\n'),
     );
     tooltip.supportThemeIcons = true;
-    // Names from the CLIs are escaped (see escapeMarkdown); even so, no other command can be run from the tooltip.
+    // For the place and the size of the refresh button.
+    tooltip.supportHtml = true;
+    // Names from the CLIs are escaped, HTML included (see escapeMarkdown); even so, no other command can be run from the
+    // tooltip.
     tooltip.isTrusted = { enabledCommands: [this.refreshCommand] };
     this.item.tooltip = tooltip;
     this.item.show();

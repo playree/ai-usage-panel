@@ -7,6 +7,7 @@ import {
   refreshMode,
   type RefreshOutcome,
   type RefreshTrigger,
+  type RunOutcome,
 } from '../src/services/scheduler';
 
 const MINUTE = 60_000;
@@ -69,6 +70,65 @@ describe('RefreshScheduler', () => {
     expect(run).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(run).toHaveBeenCalledTimes(2);
+    s.dispose();
+  });
+
+  it('never waits less than the shortest delay, after a success or a failure', async () => {
+    const outcomes: RefreshOutcome[] = ['success', 'failure', 'success'];
+    const run = vi.fn(async () => outcomes.shift() ?? 'success');
+    const s = new RefreshScheduler(run, 1 * MINUTE, undefined, true, 5 * MINUTE);
+    await s.refresh();
+    for (const calls of [2, 3]) {
+      await vi.advanceTimersByTimeAsync(5 * MINUTE - 1);
+      expect(run).toHaveBeenCalledTimes(calls - 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(run).toHaveBeenCalledTimes(calls);
+    }
+    s.setIntervalMs(2 * MINUTE);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE - 1);
+    expect(run).toHaveBeenCalledTimes(3);
+    s.dispose();
+  });
+
+  it.each([
+    ['the interval from a read that succeeded', true, 60, 58],
+    ['the shortest delay from a read that failed', false, 60, 3],
+    ['the shortest delay from a read that succeeded, over a shorter interval', true, 1, 3],
+  ])('counts a skipped refresh from the last read: %s', async (_name, succeeded, intervalMinutes, expectedMinutes) => {
+    const outcomes: RunOutcome[] = [{ ageMs: 2 * MINUTE, succeeded }];
+    const run = vi.fn(async () => outcomes.shift() ?? 'success');
+    const s = new RefreshScheduler(run, intervalMinutes * MINUTE, undefined, true, 5 * MINUTE);
+    await s.refresh();
+    await vi.advanceTimersByTimeAsync(expectedMinutes * MINUTE - 1);
+    expect(run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(Math.max(intervalMinutes, 5) * MINUTE - 1);
+    expect(run).toHaveBeenCalledTimes(2);
+    s.dispose();
+  });
+
+  it('keeps the backoff of earlier failures when a refresh is skipped after a read that failed', async () => {
+    const outcomes: RunOutcome[] = ['failure', 'failure', 'failure', 'failure', { ageMs: 2 * MINUTE, succeeded: false }];
+    const run = vi.fn(async () => outcomes.shift() ?? 'success');
+    const s = new RefreshScheduler(run, 5 * MINUTE, undefined, true, 5 * MINUTE);
+    for (let i = 0; i < 5; i++) await s.refresh();
+    await vi.advanceTimersByTimeAsync(6 * MINUTE - 1);
+    expect(run).toHaveBeenCalledTimes(5);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledTimes(6);
+    s.dispose();
+  });
+
+  it('runs a manual refresh that joined a skipped automatic one', async () => {
+    const triggers: RefreshTrigger[] = [];
+    const s = new RefreshScheduler(async (trigger) => {
+      triggers.push(trigger);
+      return trigger === 'auto' ? { ageMs: 0, succeeded: true } : 'success';
+    }, 5 * MINUTE);
+    void s.refresh('auto');
+    await s.refresh('manual');
+    expect(triggers).toEqual(['auto', 'manual']);
     s.dispose();
   });
 

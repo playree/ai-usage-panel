@@ -1,8 +1,8 @@
-import type { Provider, ProviderState } from '../model';
-import type { RefreshOutcome, RefreshTrigger } from './scheduler';
+import { PROVIDERS, type Provider, type ProviderState } from '../model';
+import type { RefreshOutcome, RefreshTrigger, RunOutcome } from './scheduler';
 
 /*
- * Gathers the states of the Claude and Codex providers, and whether each is reading now, for the status bar and the
+ * Gathers the states of the providers, and whether each is reading now, for the status bar and the
  * panel. It does not depend on the VS Code API.
  */
 
@@ -27,11 +27,15 @@ export type RunObserver = {
   finished(provider: Provider, trigger: RefreshTrigger, outcome: RefreshOutcome | 'error', durationMs: number): void;
 };
 
+function forEachProvider<T>(value: (provider: Provider) => T): Record<Provider, T> {
+  return Object.fromEntries(PROVIDERS.map((provider) => [provider, value(provider)])) as Record<Provider, T>;
+}
+
 export class UsageManager {
   private readonly listeners = new Set<(view: UsageView) => void>();
   private readonly subscriptions: Array<{ dispose(): void }>;
-  private readonly running: Record<Provider, number> = { claude: 0, codex: 0 };
-  private readonly enabled: Record<Provider, boolean> = { claude: true, codex: true };
+  private readonly running: Record<Provider, number> = forEachProvider(() => 0);
+  private readonly enabled: Record<Provider, boolean>;
   private automatic = true;
   private manualRefresh: Promise<void> | null = null;
   private disposed = false;
@@ -41,22 +45,25 @@ export class UsageManager {
    * after the constructor has returned.
    * @param observer Told when the runs wrapped by track() start and end.
    * @param now The clock for the run durations.
+   * @param enabled Which providers are turned on at first (see setEnabled): all but the ones given as false.
    */
   constructor(
     private readonly sources: Record<Provider, ProviderSource>,
     private readonly refreshAllProviders: () => Promise<unknown>,
     private readonly observer?: RunObserver,
     private readonly now: () => number = Date.now,
+    enabled: Partial<Record<Provider, boolean>> = {},
   ) {
-    this.subscriptions = (Object.keys(sources) as Provider[]).map((provider) =>
+    this.enabled = forEachProvider((provider) => enabled[provider] ?? true);
+    this.subscriptions = PROVIDERS.map((provider) =>
       sources[provider].onDidChangeState(() => this.fire()),
     );
   }
 
   get view(): UsageView {
     return {
-      states: { claude: this.sources.claude.currentState, codex: this.sources.codex.currentState },
-      refreshing: { claude: this.running.claude > 0, codex: this.running.codex > 0 },
+      states: forEachProvider((provider) => this.sources[provider].currentState),
+      refreshing: forEachProvider((provider) => this.running[provider] > 0),
       enabled: { ...this.enabled },
       automatic: this.automatic,
     };
@@ -83,7 +90,7 @@ export class UsageManager {
 
   /** Whether any provider is reading now. */
   get isRefreshing(): boolean {
-    return this.running.claude > 0 || this.running.codex > 0;
+    return PROVIDERS.some((provider) => this.running[provider] > 0);
   }
 
   onDidChange(listener: (view: UsageView) => void): { dispose(): void } {
@@ -95,15 +102,15 @@ export class UsageManager {
    * Wraps the run of a provider's scheduler, so that the views show while it reads.
    *
    * @param showsFromStart Whether a run is shown from its start. A run that may only check whether the automatic
-   * refresh can go on (Claude while it is stopped) is not, so that the views do not flicker at every interval: it is
+   * refresh can go on (Claude while it is stopped, or Antigravity soon after another window read it) is not, so that the views do not flicker at every interval: it is
    * shown from when it calls `reading` (the check passed, for example after another window resumed the refresh) to its
    * end.
    */
   track(
     provider: Provider,
-    run: (trigger: RefreshTrigger, reading: () => void) => Promise<RefreshOutcome>,
+    run: (trigger: RefreshTrigger, reading: () => void) => Promise<RunOutcome>,
     showsFromStart: (trigger: RefreshTrigger) => boolean = () => true,
-  ): (trigger: RefreshTrigger) => Promise<RefreshOutcome> {
+  ): (trigger: RefreshTrigger) => Promise<RunOutcome> {
     return async (trigger) => {
       let shown = false;
       let startedAtMs = 0;
@@ -116,14 +123,16 @@ export class UsageManager {
         this.fire();
       };
       if (showsFromStart(trigger)) reading();
-      let outcome: RefreshOutcome | 'error' = 'error';
+      let outcome: RunOutcome | 'error' = 'error';
       try {
         outcome = await run(trigger, reading);
         return outcome;
       } finally {
         if (shown) {
           this.running[provider]--;
-          this.observer?.finished(provider, trigger, outcome, this.now() - startedAtMs);
+          // A refresh that is skipped never gets to reading(), so it is not told unless it was shown from its start.
+          const told = typeof outcome === 'object' ? 'interrupted' : outcome;
+          this.observer?.finished(provider, trigger, told, this.now() - startedAtMs);
           this.fire();
         }
       }

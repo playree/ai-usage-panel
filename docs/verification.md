@@ -1,6 +1,6 @@
 # 技術検証（Phase 0）の結果
 
-AIUP-2。公式の仕組みだけで Claude Code と Codex の利用枠を取得できるかを、実装の前に実機で確かめた記録。検証日は 2026-12-14（Linux）。Windows は AIUP-13 で 2026-12-23 に検証した（[Windows（AIUP-13）](#windowsaiup-13)）。
+AIUP-2。公式の仕組みだけで Claude Code と Codex の利用枠を取得できるかを、実装の前に実機で確かめた記録。検証日は 2026-12-14（Linux）。Windows は AIUP-13 で 2026-12-23 に検証した（[Windows（AIUP-13）](#windowsaiup-13)）。Google Antigravity は AIUP-23 で 2027-01-01 に検証した（[Google Antigravity（AIUP-23）](#google-antigravityaiup-23)）。
 
 ## 結論
 
@@ -269,6 +269,57 @@ Marketplace 版の 0.1.1 を、VS Code を起動し直してから確かめた�
 - 拡張ホストが停止すると（終了コード 0）、拡張が起動した `codex app-server` も終了し、残らなかった。`claude` は取得のたびに終わるので、そのときは動いていなかった。
 - Codex CLI は、拡張とは別に常駐の `codex.exe app-server … --managed-daemon` と `codex.exe app-server daemon pid-update-loop` を動かしていた。ChatGPT 拡張も自分の `codex.exe app-server` を動かす。残ったプロセスを調べるときは、親プロセスと実行パスで見分ける。
 
+## Google Antigravity（AIUP-23）
+
+検証日は 2027-01-01。Ubuntu 24.04（x86_64）、Antigravity CLI 1.6.7（`~/.local/bin/agy`）、Google アカウントでログイン済み。Windows と macOS では検証していない。
+
+### 手順
+
+[scripts/verify/agy-usage-probe.mjs](../scripts/verify/agy-usage-probe.mjs) で、ワークスペースと関係のないディレクトリから shell を介さずに `agy usage --json` を実行した。未ログインと MCP の確認には、空の `HOME` を使った。オフラインは、つながらない `HTTPS_PROXY` で再現した。
+
+### 結果
+
+- 終了コード 0、stderr は空。実行時間は 1 回ごとに違い、約 1〜4 秒だった。出力は 1 つの JSON（[usage.json](../test/fixtures/antigravity/usage.json)）。
+- `command.data.groups[].buckets[]` に枠が入る。`Gemini Models` は `gemini-weekly`・`gemini-5h`、`Claude and GPT models` は `3p-weekly`・`3p-5h`。
+- 各枠は `window`（`5h`・`weekly`）と `remaining_fraction`（0〜1 の残量）を持つ。
+- `reset_time` は ISO 8601。未使用の `3p-*` では項目ごと省かれる。未使用の `gemini-5h` では、取得のたびに「今から 5 時間後」へ動く。
+- `--json` の出力の形は公開された仕様ではない。
+- `remaining_fraction` がないときは不明として扱い、使い切った（0）とはみなさない。公式の CHANGELOG（1.5.28）に、残量の情報がない枠を 0 と出していた不具合を直し、情報がないときは `remaining_amount` と `remaining_fraction` を省くようにしたとある。使い切った枠の実際の出力は確認していない。
+
+### 利用枠が減らないこと
+
+- `num_turns` と `usage.total_tokens` は 0、`conversation_id` は空。会話も増えなかった。
+- 3 回続けて実行しても、`gemini-weekly` の `remaining_fraction` は 0.99778 のままだった。数時間後にも約 7 分の間に何度か実行したが、`gemini-weekly`（0.9846497）と `gemini-5h`（0.94747895）は変わらなかった。
+
+### 取得できないとき
+
+| 状態 | `agy usage --json` | `agy login --status` |
+| --- | --- | --- |
+| 未ログイン | 終了コード 1、stdout は空 | 終了コード 1、stderr に `not signed in` |
+| ダミーの `GEMINI_API_KEY` だけ | 終了コード 1、stdout は空 | 終了コード 1、stderr に `not signed in` |
+| ログイン済みでオフライン | 終了コード 1、stdout は空（約 7 秒） | **終了コード 1**、stderr に `could not verify saved credentials` |
+| ログイン済み | 終了コード 0 | 終了コード 0、stdout に**メールアドレス** |
+
+- オフラインでも `login --status` は 1 になる。未ログインかどうかは、終了コードと stderr の `not signed in` の両方で判定する。文言が変わったときは、未ログインと決めつけずに取得の失敗として表示する。
+- `login --status` の出力は保存もログ出力もしない。
+
+### 利用者の MCP サーバーが起動する
+
+- `agy usage` は、`~/.gemini/config/mcp_config.json` の MCP サーバーを起動する。空の `HOME` にダミーの stdio サーバーを設定して確かめた（実行が終わると、ダミーのプロセスも終わった）。`agy --version` と `agy login --status` では起動しない。
+- 1 回の実行だけ止める方法は見つからなかった。`--no-server` を付けても起動する。`--settings '{"mcpServers":{}}'` は `unknown setting` になる。公式ドキュメントにも、Claude Code の `--safe-mode` に当たるものはない。
+- 設定ファイルは変更しない方針なので、README と設定の説明に書いて、利用者の判断に任せる。
+- hook が動くかどうかは確認できていない。
+
+### 採用した条件
+
+- 既定はオフ。規約の扱いが明確でないため（現行の規約は公式 CLI の非対話の実行を認めている。2026-11-23 のフォーラムの回答は `/usage` も非サポートとしている）。
+- 自動更新は、マシン全体で前回の実行から 5 分以上空ける。最後に実行した時刻を `antigravity-usage.last-run` に書き、ロックの中で確かめる。失敗した実行も数える。早すぎて取得しなかったときは、次の自動更新を前回の実行の時刻から数える。
+- 回帰テストでは、手動更新時に時刻ファイルの書き込みが途中で失敗しても、一時ファイルからの置換前なので前回の時刻が残り、別ウィンドウの自動取得が抑止されることを確認した。
+- 正常な空のレポートも共有キャッシュに保存する。擬似 CLI で4枠から0枠に変え、別ウィンドウが再取得せず以前の枠を消すことを確認した。
+- `agy` が終わってもパイプが閉じないときは、1 秒だけ待って結果を使う。起動された MCP サーバーがパイプを持ち続けることがあるため。
+- `agy usage` の実行前に停止の印を保存する。保存できなければ実行しない。消費がないと出力から確かめられない場合、実行が終わらなかった場合（タイムアウト・VS Code の終了による中断・シグナルでの終了）、実行中に拡張ホストが異常終了した場合は印が残り、手動更新で確認できるまで全ウィンドウの自動更新が止まる。例外として、`agy` が自分で 0 以外の終了コードで終わり、何も出力しなかった場合（未ログインやオフライン。上の表）と、`agy` を起動できなかった場合は、今回作った印だけを消し、以前からの停止は解除しない。
+- 未ログインの確認まで同じロックを保持する。未ログインが確定したらキャッシュの利用枠を空にして `signedOut: true` を保存する。擬似 CLI と実際のキャッシュファイルを使い、ほかのウィンドウで未ログインの案内に切り替わり、再ログイン後の取得で値が戻ることを確認した。
+
 ## 未検証の項目
 
 | 項目 | 理由・扱い |
@@ -277,6 +328,7 @@ Marketplace 版の 0.1.1 を、VS Code を起動し直してから確かめた�
 | Windows で、stdin が閉じても終わらない app-server を npm の shim 経由で止めた場合 | 再現できていない。拡張は shim を起動しないので影響しない |
 | `/usage` の `limits` に `session`・`weekly_all` 以外の `kind` が入る場合（モデル別の週間枠など） | このアカウントでは 2 種類だけだった |
 | macOS | 検証する環境がない |
+| Antigravity の Windows・macOS、週間枠だけのプラン、使い切った枠、`disabled` の枠 | 検証する環境・アカウントがない |
 | `account/rateLimits/updated` の実際の形 | 読み取りだけでは届かない。Codex で作業中に届くと考えられる |
 | 複数バケット・`windowDurationMins` が 300・10080 以外の応答 | このアカウントでは `codex` バケットだけだった |
 
@@ -303,7 +355,7 @@ Marketplace 版の 0.1.1 を、VS Code を起動し直してから確かめた�
 
 ## サンプルと検証用スクリプト
 
-- 匿名化した応答: [test/fixtures/codex/](../test/fixtures/codex/)、[test/fixtures/claude/](../test/fixtures/claude/)。Codex は JSON-RPC のメッセージ全体（`id` と `result` または `error`）を 1 ファイルずつ、Claude の `/usage` は stream-json の行（JSONL）を置いている。`/usage` の文章のうち、使用状況の分析（「What's contributing to your usage?」以降）は削った。
+- 匿名化した応答: [test/fixtures/codex/](../test/fixtures/codex/)、[test/fixtures/claude/](../test/fixtures/claude/)、[test/fixtures/antigravity/](../test/fixtures/antigravity/)。Codex は JSON-RPC のメッセージ全体（`id` と `result` または `error`）を 1 ファイルずつ、Claude の `/usage` は stream-json の行（JSONL）を置いている。`/usage` の文章のうち、使用状況の分析（「What's contributing to your usage?」以降）は削った。
 - [scripts/verify/anonymize.mjs](../scripts/verify/anonymize.mjs): JSON と JSONL に対応する。識別子のキー（メールアドレス・アカウント・ユーザー・セッション・パスなど。一覧とプレースホルダーは [scripts/verify/sensitive-keys.mjs](../scripts/verify/sensitive-keys.mjs)）の値を置き換え、ほかの文字列に含まれるメールアドレス・UUID・ホームディレクトリ・ユーザー名・ホスト名も置き換える。出力は目で確認してからコミットする。
 - [test/fixtures.test.ts](../test/fixtures.test.ts): `test/fixtures/` のすべての JSON・JSONL に、メールアドレス・UUID（すべて 0 のものを除く）・`/home/user` 以外のホームのパス（macOS・Windows の形を含む）・`/tmp` のパスがないこと、識別子のキーの値がキーごとに決まったプレースホルダー（`sensitive-keys.mjs`）か null であることを検査する。
 - 生のキャプチャ（識別子を含む）はリポジトリの外に保存する。Linux では実行ユーザーだけが読み書きできる権限で新規ファイルを作る。`--out` には存在しないファイル名を指定する。

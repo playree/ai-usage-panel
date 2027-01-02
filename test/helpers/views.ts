@@ -60,9 +60,14 @@ export function view(
   automatic = true,
 ): UsageView {
   return {
-    states: { claude: states.claude ?? EMPTY, codex: states.codex ?? EMPTY },
-    refreshing: { claude: refreshing.claude ?? false, codex: refreshing.codex ?? false },
-    enabled: { claude: enabled.claude ?? true, codex: enabled.codex ?? true },
+    states: { claude: states.claude ?? EMPTY, codex: states.codex ?? EMPTY, antigravity: states.antigravity ?? EMPTY },
+    refreshing: {
+      claude: refreshing.claude ?? false,
+      codex: refreshing.codex ?? false,
+      antigravity: refreshing.antigravity ?? false,
+    },
+    // As by default: Antigravity is shown only when turned on.
+    enabled: { claude: enabled.claude ?? true, codex: enabled.codex ?? true, antigravity: enabled.antigravity ?? false },
     automatic,
   };
 }

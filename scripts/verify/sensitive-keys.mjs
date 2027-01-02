@@ -14,6 +14,7 @@ export const SENSITIVE_KEYS = new Map(
     servername: '<server-name>',
     environmentid: '<environment-id>',
     codexhome: '<codex-home>',
+    conversation_id: '<conversation-id>',
     session_id: '<session-id>',
     session_name: '<session-name>',
     prompt_id: '<prompt-id>',

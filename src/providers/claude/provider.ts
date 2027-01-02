@@ -1,22 +1,21 @@
-import { spawn as nodeSpawn, type ChildProcessByStdio, type SpawnOptions } from 'node:child_process';
-import type { Readable } from 'node:stream';
 import { errorCode } from '../../errors';
 import type { ProviderIssue, ProviderState } from '../../model';
 import type { RefreshOutcome, RefreshTrigger } from '../../services/scheduler';
 import {
-  cliStartFailure,
-  executableProblem,
+  checkSpawned,
   executableSource,
-  isRunning,
-  NOT_RUNNABLE_CODES,
+  InterruptedError,
   ProviderBase,
+  RefreshError,
+  SetupError,
   type FoundExecutable,
   type Logger,
   type UsageCacheLike,
 } from '../common';
 import { executablePathForLog, type ExecutableResult } from '../executable';
+import { ProcessRunner, type SpawnCli } from '../process';
+import { RunGuardBusyError, type UsageRunGuard } from '../runGuard';
 import { prepareWorkDirectory, type WorkDirectory } from '../workDirectory';
-import { RunGuardBusyError, type ClaudeRunGuard } from './runGuard';
 import {
   checkLocalCommand,
   classifyMissingReport,
@@ -42,18 +41,15 @@ import {
  * The output holds the session ID, the working directory and paths: it is never saved or logged, only summarized.
  */
 
-export type ClaudeChild = ChildProcessByStdio<null, Readable, Readable>;
-export type SpawnClaude = (command: string, args: string[], options: SpawnOptions) => ClaudeChild;
-
 export type ClaudeProviderOptions = {
   globalStorage: string;
   workspaceFolders: () => readonly string[];
   findExecutable: () => Promise<ExecutableResult>;
   cache: UsageCacheLike;
   log: Logger;
-  runGuard: Pick<ClaudeRunGuard, 'withLock' | 'isPending' | 'markPending' | 'clearPending'>;
+  runGuard: Pick<UsageRunGuard, 'withLock' | 'isPending' | 'markPending' | 'clearPending'>;
   isAutomatic?: () => boolean;
-  spawn?: SpawnClaude;
+  spawn?: SpawnCli;
   now?: () => number;
   /** How long `/usage` may run before it is stopped. */
   usageTimeoutMs?: number;
@@ -88,56 +84,13 @@ const DEFAULT_USAGE_TIMEOUT_MS = 30_000;
 const DEFAULT_VERSION_TIMEOUT_MS = 10_000;
 const DEFAULT_KILL_TIMEOUT_MS = 3_000;
 const DEFAULT_DISPOSE_GRACE_MS = 1_500;
-/**
- * The wait after SIGTERM for a `/usage` stopped by dispose() after its grace: shorter than killTimeoutMs, so that it is
- * killed no later than the other processes, while VS Code still waits for deactivate().
- */
-const DISPOSE_KILL_TIMEOUT_MS = 1_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024;
 /** Time for the work under the lock besides the CLI processes (finding the CLI, the directory and the marker). */
 const LOCK_WAIT_MARGIN_MS = 10_000;
 const VERIFIED_VERSION = MIN_CLAUDE_VERSION.join('.');
 
-type RunResult = {
-  stdout: string;
-  stderrLines: number;
-  code: number | null;
-  signal: NodeJS.Signals | null;
-  /** Set when the process could not be started. */
-  spawnErrorCode: string | null;
-  timedOut: boolean;
-  overflowed: boolean;
-};
-
-/**
- * A process that is running: stop() ends it (SIGTERM, then SIGKILL), and done resolves when it has ended. restart()
- * stops only the processes with stopOnRestart: a `/usage` that has started runs to its end, so that it can be verified.
- */
-type RunningProcess = { stop: (killTimeoutMs?: number) => void; done: Promise<RunResult>; stopOnRestart: boolean };
-
-/** The refresh was overtaken by restart() or dispose(): its result is dropped. */
-class InterruptedError extends Error {}
-
-/** A refresh failure with a message safe to log. */
-class RefreshError extends Error {
-  constructor(message: string, readonly issue: ProviderIssue) {
-    super(message);
-  }
-}
-
-/** The CLI cannot be used; the message is logged once. */
-class SetupError extends Error {
-  constructor(readonly status: 'notConfigured' | 'unsupported', readonly detail: string, readonly issue?: ProviderIssue) {
-    super(detail);
-  }
-}
-
-function spawnCode(error: unknown): string {
-  return errorCode(error) ?? 'unknown';
-}
-
 export class ClaudeProvider extends ProviderBase {
-  private readonly running = new Set<RunningProcess>();
+  private readonly processes: ProcessRunner;
   private inFlight: Promise<ProviderState | null> | null = null;
   /** The CLI version and path logged last, so that they are logged again only when they change. */
   private loggedCli = '';
@@ -145,27 +98,27 @@ export class ClaudeProvider extends ProviderBase {
   private generation = 0;
   /** Increased when the provider is turned off, so that the current refresh cannot start another process. */
   private launchGeneration = 0;
-  private readonly spawn: SpawnClaude;
   private readonly now: () => number;
   private readonly usageTimeoutMs: number;
   private readonly versionTimeoutMs: number;
-  private readonly killTimeoutMs: number;
   private readonly disposeGraceMs: number;
-  private readonly maxOutputBytes: number;
   /** How long a read waits for another window: as long as that window can hold the lock. */
   private readonly lockWaitMs: number;
 
   constructor(private readonly options: ClaudeProviderOptions) {
     super('claude', options);
-    this.spawn = options.spawn ?? (nodeSpawn as SpawnClaude);
     this.now = options.now ?? Date.now;
     this.usageTimeoutMs = options.usageTimeoutMs ?? DEFAULT_USAGE_TIMEOUT_MS;
     this.versionTimeoutMs = options.versionTimeoutMs ?? DEFAULT_VERSION_TIMEOUT_MS;
-    this.killTimeoutMs = options.killTimeoutMs ?? DEFAULT_KILL_TIMEOUT_MS;
+    const killTimeoutMs = options.killTimeoutMs ?? DEFAULT_KILL_TIMEOUT_MS;
     this.disposeGraceMs = options.disposeGraceMs ?? DEFAULT_DISPOSE_GRACE_MS;
-    this.maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+    this.processes = new ProcessRunner({
+      spawn: options.spawn,
+      killTimeoutMs,
+      maxOutputBytes: options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,
+    });
     // Under the lock, `--version` and `/usage` each run until their timeout, then SIGTERM, SIGKILL and giving up.
-    this.lockWaitMs = options.lockWaitMs ?? this.versionTimeoutMs + this.usageTimeoutMs + 4 * this.killTimeoutMs + LOCK_WAIT_MARGIN_MS;
+    this.lockWaitMs = options.lockWaitMs ?? this.versionTimeoutMs + this.usageTimeoutMs + 4 * killTimeoutMs + LOCK_WAIT_MARGIN_MS;
   }
 
   /**
@@ -197,7 +150,7 @@ export class ClaudeProvider extends ProviderBase {
     this.generation++;
     this.loggedWarnings.clear();
     this.loggedCli = '';
-    return this.stopProcesses('restart');
+    return this.processes.stop('restart');
   }
 
   /** Prevents any further spawns by the current refresh. An active /usage can finish and be verified. */
@@ -211,7 +164,7 @@ export class ClaudeProvider extends ProviderBase {
    */
   async dispose(): Promise<void> {
     this.markDisposed();
-    await this.stopProcesses('all');
+    await this.processes.stop('all', this.disposeGraceMs);
     await this.inFlight;
   }
 
@@ -249,7 +202,7 @@ export class ClaudeProvider extends ProviderBase {
         if (cannotLaunch()) throw new InterruptedError();
         if (trigger === 'auto' && stopped) return null;
         onReading?.();
-        const found = await this.findExecutable();
+        const found = this.requireExecutable(await this.options.findExecutable());
         const executable = found.path;
         if (cannotLaunch()) throw new InterruptedError();
         const directory = await prepareWorkDirectory(this.options.globalStorage, this.options.workspaceFolders());
@@ -269,7 +222,7 @@ export class ClaudeProvider extends ProviderBase {
           throw new InterruptedError();
         }
         usageStarted = true;
-        const usage = await this.run(executable, [...USAGE_ARGS], directory.path, this.usageTimeoutMs, false);
+        const usage = await this.processes.run(executable, [...USAGE_ARGS], directory.path, this.usageTimeoutMs, { stopOnRestart: false });
         const stream = parseUsageStream(usage.stdout);
         const check = checkLocalCommand(stream.result);
         const exit = usage.timedOut ? 'timed out' : usage.overflowed ? 'too much output' : (usage.signal ?? `code ${usage.code}`);
@@ -288,7 +241,7 @@ export class ClaudeProvider extends ProviderBase {
         return settle(this.currentState);
       }
       const { usage, stream, unverified, exit, executable, directory } = read;
-      this.checkSpawned(usage);
+      checkSpawned('claude', usage);
       if (usage.stderrLines > 0 || stream.unreadableLines > 0) {
         this.options.log.info(
           `Claude: /usage exited (${exit}) with ${stream.unreadableLines} unreadable lines and ${usage.stderrLines} lines on stderr`,
@@ -305,7 +258,7 @@ export class ClaudeProvider extends ProviderBase {
       if (stream.result?.is_error === true) return failed(`/usage reported an error (${exit})`, 'claudeCommandError');
       if (stream.usageReport === undefined) {
         if (cannotLaunch()) return null;
-        const auth = await this.run(executable, ['--safe-mode', 'auth', 'status'], directory.path, this.versionTimeoutMs);
+        const auth = await this.processes.run(executable, ['--safe-mode', 'auth', 'status'], directory.path, this.versionTimeoutMs);
         if (overtaken()) return null;
         if (auth.spawnErrorCode !== null || auth.signal !== null || auth.timedOut || auth.overflowed) {
           return failed('could not read the Claude Code authentication status', 'claudeAuthStatus');
@@ -347,8 +300,8 @@ export class ClaudeProvider extends ProviderBase {
   }
 
   private async verifyVersion(executable: FoundExecutable, cwd: string): Promise<void> {
-    const version = await this.run(executable.path, ['--version'], cwd, this.versionTimeoutMs);
-    this.checkSpawned(version);
+    const version = await this.processes.run(executable.path, ['--version'], cwd, this.versionTimeoutMs);
+    checkSpawned('claude', version);
     const parsed = version.code === 0 && !version.timedOut && !version.overflowed
       ? parseClaudeVersion(version.stdout)
       : null;
@@ -365,152 +318,5 @@ export class ClaudeProvider extends ProviderBase {
         'claudeUnsupportedVersion',
       );
     }
-  }
-
-  private async findExecutable(): Promise<FoundExecutable> {
-    const executable = await this.options.findExecutable();
-    this.warnIgnoredSetting(executable);
-    if (executable.kind !== 'found') {
-      const { detail, issue } = executableProblem('claude', executable);
-      throw new SetupError('notConfigured', detail, issue);
-    }
-    return executable;
-  }
-
-  /** A process that could not be started: the CLI cannot be run, or another error. */
-  private checkSpawned(run: RunResult): void {
-    if (run.spawnErrorCode === null) return;
-    if (NOT_RUNNABLE_CODES.has(run.spawnErrorCode)) {
-      throw new SetupError('notConfigured', cliStartFailure('claude', run.spawnErrorCode), 'cliStart');
-    }
-    throw new RefreshError(`spawn failed (${run.spawnErrorCode})`, 'cliStart');
-  }
-
-  /**
-   * Runs the CLI without a shell and collects its stdout (up to the limit) and the number of stderr lines.
-   *
-   * @param stopOnRestart Whether restart() stops the process (dispose() always does).
-   */
-  private run(command: string, args: string[], cwd: string, timeoutMs: number, stopOnRestart = true): Promise<RunResult> {
-    let child: ClaudeChild;
-    try {
-      child = this.spawn(command, args, { cwd, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    } catch (error) {
-      return Promise.resolve({
-        stdout: '',
-        stderrLines: 0,
-        code: null,
-        signal: null,
-        spawnErrorCode: spawnCode(error),
-        timedOut: false,
-        overflowed: false,
-      });
-    }
-    const chunks: Buffer[] = [];
-    let bytes = 0;
-    let stderrLines = 0;
-    let stderrTail = '';
-    let timedOut = false;
-    let overflowed = false;
-    let spawnErrorCode: string | null = null;
-    let stop = (_killTimeoutMs: number): void => undefined;
-
-    const done = new Promise<RunResult>((resolve) => {
-      let finished = false;
-      let killTimer: NodeJS.Timeout | undefined;
-      let giveUpTimer: NodeJS.Timeout | undefined;
-      const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
-        if (finished) return;
-        finished = true;
-        clearTimeout(timer);
-        clearTimeout(killTimer);
-        clearTimeout(giveUpTimer);
-        // Let go of the pipes, which a descendant of the CLI may still hold open.
-        child.stdout.destroy();
-        child.stderr.destroy();
-        if (stderrTail.trim() !== '') stderrLines++;
-        resolve({
-          stdout: Buffer.concat(chunks).toString('utf8'),
-          stderrLines,
-          code,
-          signal,
-          spawnErrorCode,
-          timedOut,
-          overflowed,
-        });
-      };
-      // SIGTERM first, then SIGKILL, and stop waiting even if the pipes stay open.
-      stop = (killTimeoutMs: number): void => {
-        if (finished || killTimer !== undefined) return;
-        child.kill('SIGTERM');
-        killTimer = setTimeout(() => {
-          if (isRunning(child)) child.kill('SIGKILL');
-          giveUpTimer = setTimeout(() => finish(child.exitCode, child.signalCode), killTimeoutMs);
-        }, killTimeoutMs);
-      };
-      const timer = setTimeout(() => {
-        timedOut = true;
-        stop(this.killTimeoutMs);
-      }, timeoutMs);
-
-      child.stdout.on('data', (chunk: Buffer) => {
-        if (overflowed) return;
-        bytes += chunk.length;
-        if (bytes > this.maxOutputBytes) {
-          overflowed = true;
-          chunks.length = 0;
-          stop(this.killTimeoutMs);
-          return;
-        }
-        chunks.push(chunk);
-      });
-      child.stderr.setEncoding('utf8');
-      child.stderr.on('data', (chunk: string) => {
-        // Counted, never kept: it may hold paths and IDs.
-        const lines = (stderrTail + chunk).split('\n');
-        stderrTail = (lines.pop() ?? '').slice(-1024);
-        stderrLines += lines.filter((line) => line.trim() !== '').length;
-      });
-      child.on('error', (error) => {
-        // An error after the start (such as a failed kill) is not a spawn failure.
-        if (child.pid !== undefined) return;
-        spawnErrorCode = spawnCode(error);
-        finish(null, null);
-      });
-      child.on('close', (code, signal) => finish(code, signal));
-    });
-    const running: RunningProcess = {
-      stop: (killTimeoutMs = this.killTimeoutMs) => stop(killTimeoutMs),
-      done,
-      stopOnRestart,
-    };
-    this.running.add(running);
-    void done.finally(() => this.running.delete(running));
-    return done;
-  }
-
-  /**
-   * `restart`: stops the processes other than a `/usage`. `all`: stops them too, and a `/usage` once it has had
-   * disposeGraceMs to end.
-   */
-  private async stopProcesses(scope: 'restart' | 'all'): Promise<void> {
-    const processes = [...this.running];
-    const now = processes.filter((process) => process.stopOnRestart);
-    for (const process of now) process.stop();
-    if (scope === 'restart') {
-      await Promise.all(now.map((process) => process.done));
-      return;
-    }
-    const later = processes.filter((process) => !process.stopOnRestart);
-    await Promise.all([
-      ...now.map((process) => process.done),
-      ...later.map(async (process) => {
-        let timer: NodeJS.Timeout | undefined;
-        await Promise.race([process.done, new Promise((resolve) => (timer = setTimeout(resolve, this.disposeGraceMs)))]);
-        clearTimeout(timer);
-        process.stop(Math.min(this.killTimeoutMs, DISPOSE_KILL_TIMEOUT_MS));
-        await process.done;
-      }),
-    ]);
   }
 }

@@ -30,6 +30,7 @@
     "claude",
     "claude code",
     "codex",
+    "antigravity",
     "usage",
     "rate limit",
     "quota",
@@ -153,8 +154,20 @@
           "markdownDescription": "%config.codex.executablePath.description%",
           "order": 3
         },
-        "aiUsagePanel.refreshMode": {
+        "aiUsagePanel.antigravity.enabled": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "%config.antigravity.enabled.description%",
+          "order": 4
+        },
+        "aiUsagePanel.antigravity.executablePath": {
+          "type": "string",
+          "default": "",
           "scope": "machine",
+          "markdownDescription": "%config.antigravity.executablePath.description%",
+          "order": 5
+        },
+        "aiUsagePanel.refreshMode": {
           "type": "string",
           "enum": [
             "manual",
@@ -166,7 +179,7 @@
             "%config.refreshMode.manual.description%",
             "%config.refreshMode.auto.description%"
           ],
-          "order": 4
+          "order": 6
         },
         "aiUsagePanel.refreshIntervalSeconds": {
           "type": "number",
@@ -174,7 +187,7 @@
           "minimum": 60,
           "maximum": 86400,
           "markdownDescription": "%config.refreshIntervalSeconds.description%",
-          "order": 5
+          "order": 7
         },
         "aiUsagePanel.staleAfterMinutes": {
           "type": "number",
@@ -182,7 +195,7 @@
           "minimum": 1,
           "maximum": 1440,
           "markdownDescription": "%config.staleAfterMinutes.description%",
-          "order": 6
+          "order": 8
         },
         "aiUsagePanel.percentDisplay": {
           "type": "string",
@@ -196,13 +209,13 @@
             "%config.percentDisplay.used.description%",
             "%config.percentDisplay.remaining.description%"
           ],
-          "order": 7
+          "order": 9
         },
         "aiUsagePanel.statusBar.enabled": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "%config.statusBar.enabled.description%",
-          "order": 8
+          "order": 10
         }
       }
     }

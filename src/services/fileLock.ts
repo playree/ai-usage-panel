@@ -22,7 +22,7 @@ const LOCK_MAX_RETRIES = 60;
 const HEARTBEAT_MS = 30_000;
 /**
  * A lock whose heartbeat was not updated for this long may have been left by a holder that ended without
- * releasing it, while another process got its PID. No holder keeps a lock this long anyway: a Claude usage run keeps
+ * releasing it, while another process got its PID. No holder keeps a lock this long anyway: a usage run keeps
  * it about a minute at most, a cache write a few milliseconds.
  */
 const STALE_LOCK_MS = 10 * 60 * 1000;

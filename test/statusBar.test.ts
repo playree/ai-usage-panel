@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { escapeMarkdown, nextTextChangeMs, refreshingIcon, refreshLink, statusBarText, statusBarTooltip, windowLine } from '../src/view/statusBar';
+import { escapeMarkdown, nextTextChangeMs, refreshButton, refreshingIcon, statusBarText, statusBarTooltip, windowLine } from '../src/view/statusBar';
 import { EMPTY, FIVE_HOUR, HOUR, ja, MINUTE, NOW, okState, recordingTranslate, usageWindow, view, WEEKLY } from './helpers/views';
 
 const messages = new Set<string>();
@@ -42,6 +42,12 @@ describe('statusBarText', () => {
     const codex = okState([usageWindow({ usedPercent: 99, resetsAtMs: NOW }), WEEKLY]);
     expect(statusBarText(view({ codex }), NOW)).toBe('Claude:[ — / — ] Codex:[ — / 58% ]');
     expect(statusBarText(view({ codex }), NOW, undefined, undefined, 'remaining')).toBe('Claude:[ — / — ] Codex:[ — / 42% ]');
+  });
+
+  it('shows the limits of the Gemini models for Antigravity', () => {
+    const other = usageWindow({ id: 'antigravity:3p-5h', bucket: { id: '3p', name: 'Claude and GPT models' }, usedPercent: 90 });
+    const antigravity = okState([other, usageWindow({ usedPercent: 12 }), usageWindow({ ...WEEKLY, usedPercent: 34 })], 'antigravity');
+    expect(statusBarText(view({ antigravity }), NOW, undefined, ['antigravity'])).toBe('Agy:[ 12% / 34% ]');
   });
 
   it('leaves out the providers not asked for', () => {
@@ -100,16 +106,41 @@ describe('statusBarTooltip', () => {
   });
 });
 
-describe('refreshLink', () => {
+describe('refreshButton', () => {
   it('runs the refresh command, unless a refresh is running', () => {
-    expect(refreshLink(view({}), tJa, 'aiUsagePanel.refresh')).toBe('[$(refresh) 更新](command:aiUsagePanel.refresh)');
-    expect(refreshLink(view({}, { codex: true }), t, 'aiUsagePanel.refresh')).toBe('$(sync~spin) Refreshing…');
-    expect(refreshLink(view({}, { codex: true }), t, 'aiUsagePanel.refresh', ['claude'])).toContain('(command:aiUsagePanel.refresh)');
+    expect(refreshButton(view({}), tJa, 'aiUsagePanel.refresh')).toMatch(
+      /\n\n## \[<span style="[^"]+">&nbsp;&nbsp;<sup><sub>\$\(refresh\) 更新<\/sub><\/sup>&nbsp;&nbsp;<\/span>\]\(command:aiUsagePanel\.refresh\)\n\n/,
+    );
+    const refreshing = refreshButton(view({}, { codex: true }), t, 'aiUsagePanel.refresh');
+    expect(refreshing).toContain('$(sync~spin) Refreshing…');
+    expect(refreshing).not.toContain('command:');
+    expect(refreshButton(view({}, { codex: true }), t, 'aiUsagePanel.refresh', ['claude'])).toContain('(command:aiUsagePanel.refresh)');
+  });
+
+  // Copied from markdownRenderer.ts of VS Code, which drops the whole style when it does not match.
+  it.each([
+    [
+      '1.100',
+      /^(color\:(#[0-9a-fA-F]+|var\(--vscode(-[a-zA-Z0-9]+)+\));)?(background-color\:(#[0-9a-fA-F]+|var\(--vscode(-[a-zA-Z0-9]+)+\));)?(border-radius:[0-9]+px;)?$/,
+    ],
+    [
+      '1.151',
+      /^(color\:(#[0-9a-fA-F]+|var\(--vscode(-[a-zA-Z0-9]+)+\));)?(background-color\:(#[0-9a-fA-F]+|var\(--vscode(-[a-zA-Z0-9]+)+\));)?(display\:inline-block;)?(border-radius:[0-9]+px;)?$/,
+    ],
+  ])('has a style that VS Code %s keeps', (_version, allowed) => {
+    const style = /style="([^"]*)"/.exec(refreshButton(view({}), t, 'aiUsagePanel.refresh'))?.[1];
+    expect(style).toContain('background-color:var(--vscode-button-background);');
+    expect(style).toMatch(allowed);
   });
 
   it('leaves no other link in the tooltip, whatever the CLI names a limit', () => {
     const codex = okState([usageWindow({ bucket: { id: 'x', name: '[a](command:workbench.action.quit)' } })]);
     expect(statusBarTooltip(view({ codex }), NOW, t, formatDateTime)).not.toMatch(/(?<!\\)\]\(/);
+  });
+
+  it('leaves no HTML of the CLI in the tooltip, which supports HTML', () => {
+    const codex = okState([usageWindow({ bucket: { id: 'x', name: '<a href="command:x">a</a>' } })]);
+    expect(statusBarTooltip(view({ codex }), NOW, t, formatDateTime)).not.toMatch(/(?<!\\)[<>]/);
   });
 });
 
