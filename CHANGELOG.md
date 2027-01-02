@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - **The usage is now read only when you refresh it.** Until now it was read at startup and every 5 minutes. After updating, no CLI is started until you refresh, and the values read last are shown. To go back to automatic refreshes, set the new setting `aiUsagePanel.refreshMode` to `auto` (the default is `manual`). It applies to every service. Workspace settings cannot enable automatic refreshes.
 - Google Antigravity: shows the 5-hour and weekly limits of the Gemini models, and those of the Claude and GPT models on rows of their own, read with `agy usage --json` of the official CLI (1.6.7 or later). The status bar calls it `Agy`. It is off by default. Turn it on with `aiUsagePanel.antigravity.enabled`. The CLI then also starts the MCP servers set up in Antigravity. It is never read automatically more than once every 5 minutes on a machine. The extension records a pending check before running the usage command and clears cached limits across windows when it confirms you are signed out or receives a valid report with no limits. Tested only on Linux. `aiUsagePanel.antigravity.executablePath` sets the path of the CLI.
